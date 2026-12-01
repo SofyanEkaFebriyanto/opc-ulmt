@@ -57,7 +57,7 @@ Modul tunggal dengan dependency injection agar bisa dites tanpa jaringan.
 
 Fungsi yang diekspor:
 
-- `resolveBinaries(env, platform)` — urutan pencarian:
+- `resolveBinaries(options)` — urutan pencarian:
   1. `OPENCODE_UNLIMITED_WGCF` / `OPENCODE_UNLIMITED_WIREPROXY`
   2. `~/.local/share/opencode-unlimited/warp/bin/`
   3. `~/.9router-warp/bin/`
@@ -72,14 +72,14 @@ Fungsi yang diekspor:
   - Tidak boleh ada fallback alamat hardcoded.
   - Field wajib (`PrivateKey`, `PublicKey`, `Endpoint`, minimal satu `Address`) yang hilang menghasilkan error, bukan config setengah jadi.
   - Default tetap: `DNS = 1.1.1.1, 1.0.0.1` (pakai nilai profile bila ada), `MTU = 1280`, `AllowedIPs = 0.0.0.0/0, ::/0`, `[Socks5] BindAddress = 127.0.0.1:51888`.
-- `validateAccount(accountPath)` — akun dianggap valid bila file ada, memuat `private_key` dan `access_token`, dan tunnel yang dibangun darinya lolos health check. Selain itu, register baru.
+- `validateAccount(options)` — akun dianggap valid bila file ada, memuat `private_key` dan `access_token`, dan tunnel yang dibangun darinya lolos health check. Selain itu, register baru.
 - `startTunnel(config, options)` — spawn `wireproxy --config <file>`, tulis PID, tunggu port siap.
 - `stopTunnel(options)` — SIGTERM, tunggu, SIGKILL bila perlu, hapus PID hanya bila process memang milik engine.
 - `tunnelHealth(options)` — probe trace lewat SOCKS, timeout 10 detik.
 - `sampleBlock(proxyUrl, options)` — 3 sampel `https://cloudflare.com/cdn-cgi/trace` jarak 1 detik, kembalikan `{ ip, block, stable, samples }`.
 - `rotateUntilNewBlock(options)` — kontrak rotasi (Bagian 6).
-- `ensure(options)` — idempotent: pastikan tunnel hidup, bridge hidup, dan environment service menunjuk bridge.
-- `status()` / `doctor()` — data terstruktur untuk CLI.
+- `ensure(options)` — idempotent: pastikan tunnel hidup; bridge dan environment service dipasang oleh `cmdWarpEnsure` setelahnya.
+- `collectStatus(options)` / `collectDoctor(options)` — data terstruktur untuk CLI.
 
 State machine rotasi harus bisa disuntik fungsi palsu (`register`, `startTunnel`, `tunnelHealth`, `sampleBlock`, `stopTunnel`) untuk test.
 
@@ -149,9 +149,9 @@ Tidak disentuh:
 ### 6.1 Baseline
 
 1. Tulis lock `unlimited-warp.lock` (PID + timestamp). Lock lebih dari 15 menit dianggap basi dan boleh diambil alih. Lock yang masih dipegang proses hidup menghasilkan exit 3. Lock dilepas di blok `finally` saat proses keluar.
-2. Ambil `sampleBlock(cfg.proxy)` sebagai baseline.
-3. Bila tunnel mati atau sampel gagal, pakai `lastBlock` dari state.
-4. Bila tidak ada baseline sama sekali, rotasi pertama hanya menetapkan baseline dan dilaporkan sebagai `baseline`, bukan `changed`; exit tetap 0 bila tunnel sehat dan blok terbaca.
+2. Baca `lastBlock` dari state sebagai baseline. Baseline sengaja tidak diambil dari sampel tunnel yang sedang hidup, supaya rotasi tidak pernah mengklaim blok "baru" hanya karena sampel sesaat berbeda dari state.
+3. Bila `lastBlock` kosong, ambil `sampleBlock(cfg.proxy)`; bila tunnel sehat dan blok terbaca, simpan sebagai baseline dan laporkan `baseline`, bukan `changed`; exit 0.
+4. Bila `lastBlock` kosong dan tunnel mati atau sampel gagal, keluar dengan `no-baseline` exit 1; jangan register akun baru tanpa titik pembanding.
 
 ### 6.2 Loop
 
@@ -218,7 +218,7 @@ Rollback yang sama dijalankan untuk abort 429 di tengah loop (Bagian 6.2 langkah
 3. `sudo systemctl disable --now warp-rotator`; verifikasi `inactive`.
 4. SIGTERM proses wireproxy lama; SIGKILL bila masih hidup setelah 5 detik.
 5. Salin `wgcf` dan `wireproxy` ke `~/.local/share/opencode-unlimited/warp/bin/`, `chmod +x`.
-6. Pakai akun yang ada bila `validateAccount()` lolos (validasi termasuk start sementara di `51888` dan health check); bila tidak, register baru.
+6. Pakai akun yang ada bila `validateAccount()` lolos (validasi memakai port `51889` supaya tidak bertabrakan dengan tunnel engine yang mungkin masih hidup di `51888`, termasuk start sementara dan health check); bila tidak, register baru.
 7. Generate profile + config, start tunnel di `51888`, verifikasi egress.
 8. Update `unlimited.json`: `proxy = socks5://127.0.0.1:51888`, `ipMode = warp`.
 9. Start bridge, `applyProxy`, `restartService`.
