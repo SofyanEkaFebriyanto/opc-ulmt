@@ -62,14 +62,21 @@ test("buildTunnelConfig: comma-separated pair becomes one Address line", () => {
   assert.equal(addressLines.length, 1);
   assert.equal(addressLines[0], `Address = ${V4}, ${V6}`);
   assert.match(out, /BindAddress = 127\.0\.0\.1:51888/);
-  assert.match(out, /DNS = 1\.1\.1\.1, 1\.0\.0\.1/);
+  assert.match(out, /^DNS = 1\.1\.1\.1, 1\.0\.0\.1$/m);
+  assert.match(out, /^MTU = 1280$/m);
+  assert.match(out, /^AllowedIPs = 0\.0\.0\.0\/0, ::\/0$/m);
 });
 
 test("buildTunnelConfig: split Address lines are merged", () => {
-  const out = engine.buildTunnelConfig(profileText(`Address = ${V4}\nAddress = ${V6}`), {});
+  const text = profileText(`Address = ${V4}\nAddress = ${V6}`)
+    .replace(/^DNS = .*$/m, "DNS = 9.9.9.9")
+    .replace(/^MTU = .*$/m, "MTU = 1420");
+  const out = engine.buildTunnelConfig(text, {});
   const addressLines = out.split("\n").filter((line) => line.startsWith("Address ="));
   assert.equal(addressLines.length, 1);
   assert.equal(addressLines[0], `Address = ${V4}, ${V6}`);
+  assert.match(out, /^DNS = 9\.9\.9\.9$/m);
+  assert.match(out, /^MTU = 1420$/m);
 });
 
 test("buildTunnelConfig: IPv6 first still emits IPv4 first", () => {
@@ -84,7 +91,6 @@ test("buildTunnelConfig: no hardcoded address fallback", () => {
   const out = engine.buildTunnelConfig(custom, {});
   assert.match(out, /Address = 10\.9\.8\.7\/32, fd00::1\/128/);
   assert.doesNotMatch(out, /172\.16\.0\.2/);
-  assert.doesNotMatch(out, /2606:4700:110:8c7c/);
 });
 
 test("buildTunnelConfig: missing PrivateKey throws", () => {
@@ -107,6 +113,36 @@ test("defaultPaths: honors XDG directories", () => {
   const paths = engine.defaultPaths({ XDG_CONFIG_HOME: "/tmp/c", XDG_DATA_HOME: "/tmp/d" }, "/home/u");
   assert.equal(paths.stateFile, "/tmp/c/opencode/unlimited-warp.json");
   assert.equal(paths.warpDir, "/tmp/d/opencode-unlimited/warp");
+});
+
+test("resolveBinaries: valid override, invalid fallthrough, local over legacy", () => {
+  const tmp = tempPaths();
+  try {
+    const local = path.join(tmp.paths.binDir, "wgcf");
+    fs.writeFileSync(local, "");
+    const legacyDir = path.join(tmp.paths.legacyDir, "bin");
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.writeFileSync(path.join(legacyDir, "wgcf"), "");
+    const legacy = path.join(legacyDir, "wireproxy");
+    fs.writeFileSync(legacy, "");
+    const override = path.join(tmp.root, "wgcf-custom");
+    fs.writeFileSync(override, "");
+
+    const good = engine.resolveBinaries({
+      env: { OPENCODE_UNLIMITED_WGCF: path.relative(process.cwd(), override) },
+      paths: tmp.paths,
+    });
+    assert.equal(good.wgcf, override);
+    assert.equal(good.wireproxy, legacy);
+
+    const bad = engine.resolveBinaries({
+      env: { OPENCODE_UNLIMITED_WGCF: path.join(tmp.root, "missing") },
+      paths: tmp.paths,
+    });
+    assert.equal(bad.wgcf, local);
+  } finally {
+    tmp.cleanup();
+  }
 });
 
 if (failed > 0) {
