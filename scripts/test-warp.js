@@ -145,6 +145,98 @@ test("resolveBinaries: valid override, invalid fallthrough, local over legacy", 
   }
 });
 
+test("state: save/load round-trip and mode 600", () => {
+  const tmp = tempPaths();
+  try {
+    engine.saveState(tmp.paths, { backend: "wgcf", lastBlock: "1.2.3.4/32" });
+    const state = engine.loadState(tmp.paths);
+    assert.equal(state.backend, "wgcf");
+    assert.equal(state.lastBlock, "1.2.3.4/32");
+    assert.equal(fs.statSync(tmp.paths.stateFile).mode & 0o777, 0o600);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("acquireLock: second holder gets code 3, release frees it", () => {
+  const tmp = tempPaths();
+  try {
+    const first = engine.acquireLock(tmp.paths);
+    assert.equal(first.ok, true);
+    const second = engine.acquireLock(tmp.paths);
+    assert.equal(second.ok, false);
+    assert.equal(second.code, 3);
+    first.release();
+    const third = engine.acquireLock(tmp.paths);
+    assert.equal(third.ok, true);
+    third.release();
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("acquireLock: stale lock is taken over", () => {
+  const tmp = tempPaths();
+  try {
+    fs.writeFileSync(tmp.paths.lockFile, JSON.stringify({ pid: 999999, at: 0 }) + "\n");
+    const got = engine.acquireLock(tmp.paths, { now: Date.now() });
+    assert.equal(got.ok, true);
+    got.release();
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("sampleBlock: majority wins and stable is false on disagreement", () => {
+  const seq = [
+    { ip: "1.2.3.4", block: "1.2.3.4/32" },
+    { ip: "5.6.7.8", block: "5.6.7.8/32" },
+    { ip: "5.6.7.8", block: "5.6.7.8/32" },
+  ];
+  const out = engine.sampleBlock("socks5://127.0.0.1:51888", {
+    count: 3,
+    gapMs: 0,
+    sleep: () => {},
+    probe: () => seq.shift(),
+  });
+  assert.equal(out.block, "5.6.7.8/32");
+  assert.equal(out.ip, "5.6.7.8");
+  assert.equal(out.stable, false);
+});
+
+test("sampleBlock: stable true when all samples agree", () => {
+  const out = engine.sampleBlock("socks5://127.0.0.1:51888", {
+    count: 3,
+    gapMs: 0,
+    sleep: () => {},
+    probe: () => ({ ip: "1.2.3.4", block: "1.2.3.4/32" }),
+  });
+  assert.equal(out.block, "1.2.3.4/32");
+  assert.equal(out.stable, true);
+});
+
+test("sampleBlock: all errors produce an empty block", () => {
+  const out = engine.sampleBlock("socks5://127.0.0.1:51888", {
+    count: 3,
+    gapMs: 0,
+    sleep: () => {},
+    probe: () => {
+      throw new Error("no route");
+    },
+  });
+  assert.equal(out.block, "");
+  assert.equal(out.stable, false);
+  assert.equal(out.samples.length, 3);
+});
+
+test("blockKey: /32 IPv4 and /64 IPv6", () => {
+  const { blockKey, sameBlock } = require("../lib/egress");
+  assert.equal(blockKey("1.2.3.4"), "1.2.3.4/32");
+  assert.equal(blockKey("2606:4700:110:8677:961c:7cf6:b50d:4a6"), "2606:4700:110:8677::/64");
+  assert.equal(sameBlock("1.2.3.4", "1.2.3.4"), true);
+  assert.equal(sameBlock("1.2.3.4", "1.2.3.5"), false);
+});
+
 if (failed > 0) {
   console.error(`\n${failed} failed, ${passed} passed`);
   process.exit(1);
