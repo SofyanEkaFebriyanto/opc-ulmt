@@ -66,12 +66,12 @@ Fungsi yang diekspor:
 - `register(options)` — jalankan `wgcf register --accept-tos --config <account>`, timeout 60 detik, deteksi 429. Setiap percobaan memakai path akun baru sehingga tidak menimpa akun berjalan.
 - `generateProfile(options)` — jalankan `wgcf generate --config <account> --profile <profile>`, timeout 30 detik.
 - `buildTunnelConfig(profileText, options)` — parser murni:
-  - Pisahkan setiap baris `Address` berdasarkan koma.
+  - Kumpulkan semua nilai `Address` dari profile, baik yang dipisah koma maupun yang tersebar di beberapa baris.
   - Klasifikasi tiap alamat sebagai IPv4 atau IPv6.
-  - Hasil: tepat satu baris `Address` IPv4 dan satu baris `Address` IPv6.
+  - Hasil: **satu** baris `Address = <v4>, <v6>` (dipisah koma). wireproxy hanya membaca nilai pertama dari key duplikat, jadi dua baris `Address` akan kehilangan salah satu keluarga alamat.
   - Tidak boleh ada fallback alamat hardcoded.
   - Field wajib (`PrivateKey`, `PublicKey`, `Endpoint`, minimal satu `Address`) yang hilang menghasilkan error, bukan config setengah jadi.
-  - Default tetap: `DSS = 1.1.1.1, 1.0.0.1`, `MTU = 1280`, `AllowedIPs = 0.0.0.0/0, ::/0`, `[Socks5] BindAddress = 127.0.0.1:51888`.
+  - Default tetap: `DNS = 1.1.1.1, 1.0.0.1` (pakai nilai profile bila ada), `MTU = 1280`, `AllowedIPs = 0.0.0.0/0, ::/0`, `[Socks5] BindAddress = 127.0.0.1:51888`.
 - `validateAccount(accountPath)` — akun dianggap valid bila file ada, memuat `private_key` dan `access_token`, dan tunnel yang dibangun darinya lolos health check. Selain itu, register baru.
 - `startTunnel(config, options)` — spawn `wireproxy --config <file>`, tulis PID, tunggu port siap.
 - `stopTunnel(options)` — SIGTERM, tunggu, SIGKILL bila perlu, hapus PID hanya bila process memang milik engine.
@@ -261,10 +261,11 @@ Log hanya memuat: timestamp, attempt, IP, blok, status, dan pesan error yang sud
 Tanpa jaringan, dijalankan di CI:
 
 1. `buildTunnelConfig`:
-   - `Address = 172.16.0.2/32, 2606:.../128` satu baris -> satu v4 + satu v6.
-   - dua baris `Address` terpisah -> hasil sama.
+   - `Address = 172.16.0.2/32, 2606:.../128` satu baris -> satu baris output berisi v4 + v6.
+   - dua baris `Address` terpisah (v4 lalu v6, dan sebaliknya) -> satu baris output berisi keduanya.
    - field hilang -> error.
    - tidak ada fallback alamat hardcoded.
+   - urutan keluarga tidak berubah walau profile menaruh IPv6 lebih dulu.
 2. `blockKey` / `sameBlock`:
    - IPv4 `/32`, IPv6 `/64`, `::ffff:` mapped, sama/beda.
 3. State machine dengan dependency palsu:
