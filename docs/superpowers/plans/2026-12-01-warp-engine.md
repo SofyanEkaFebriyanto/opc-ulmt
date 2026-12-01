@@ -2220,8 +2220,8 @@ function parseWarpFlags(rest) {
     else if (arg === "--dry-run") flags.dryRun = true;
     else if (arg === "--reason") flags.reason = String(rest[++i] || "");
     else if (arg.startsWith("--reason=")) flags.reason = arg.slice("--reason=".length);
-    else if (arg === "--attempts") flags.attempts = Number(rest[++i] || 0);
-    else if (arg.startsWith("--attempts=")) flags.attempts = Number(arg.slice("--attempts=".length));
+    else if (arg === "--attempts") flags.attempts = Number(rest[++i]);
+    else if (arg.startsWith("--attempts=")) flags.attempts = Number(arg.slice("--attempts=".length) || NaN);
   }
   return flags;
 }
@@ -2257,7 +2257,7 @@ function removeWarpAutostart() {
 
 - [ ] **Step 3: Ganti seluruh fungsi `cmdWarp`**
 
-Ganti dari `function cmdWarp(rest) {` sampai penutup fungsi sebelum `function cmdRun(rest)` dengan:
+Ganti hanya fungsi `cmdWarp` lama: mulai `function cmdWarp(rest) {` sampai kurung tutup fungsi itu (brace seimbang). **Jangan** menghapus `cmdClear`, `readCrontab`/`updateCrontab`, atau `cmdWatch` yang disisipkan Task 1 di antara `cmdWarp` dan `cmdRun`. Ganti dengan:
 
 ```js
 function cmdWarpOn() {
@@ -2363,7 +2363,7 @@ function rotateCli(flags) {
     process.exitCode = 2;
     return;
   }
-  const before = getEgressIp(cfg.proxy, true);
+  const beforeIp = getEgressIp(cfg.proxy, true) || "";
   try {
     childProcess.execSync(`"${warp}" disconnect`, { stdio: "ignore" });
   } catch {}
@@ -2372,16 +2372,16 @@ function rotateCli(flags) {
     childProcess.execSync(`"${warp}" connect`, { stdio: "ignore" });
   } catch {}
   spinWait(4000);
-  const after = getEgressIp(cfg.proxy, true);
-  const changed = Boolean(
-    before && after && warpEngine.blockKey(before) !== warpEngine.blockKey(after),
-  );
+  const afterIp = getEgressIp(cfg.proxy, true) || "";
+  const before = { ip: beforeIp, block: warpEngine.blockKey(beforeIp) };
+  const after = { ip: afterIp, block: warpEngine.blockKey(afterIp) };
+  const changed = Boolean(before.block && after.block && before.block !== after.block);
   if (flags.json) {
     console.log(JSON.stringify({ ok: changed, backend: "cli", before, after }));
   } else if (changed) {
-    writeOk(`new egress block: ${warpEngine.blockKey(before)} -> ${warpEngine.blockKey(after)}`);
+    writeOk(`new egress block: ${before.block} -> ${after.block}`);
   } else {
-    writeWarn(`block unchanged: ${warpEngine.blockKey(after) || "unknown"}`);
+    writeWarn(`block unchanged: ${after.block || "unknown"}`);
   }
   process.exitCode = changed ? 0 : 1;
 }
