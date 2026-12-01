@@ -1183,34 +1183,50 @@ function cmdClear(rest) {
   removeStuckErrors();
   const dbTools = path.join(rootDir, "lib", "db-tools.js");
   const dbPath = getDatabasePath();
-  if (dbPath && fs.existsSync(dbTools) && testNodeSqlite()) {
-    try {
-      const out = childProcess.execSync(
-        `"${process.execPath}" "${dbTools}" clear "${dbPath}"${target ? ` "${target}"` : ""}`,
-        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-      ).trim();
-      if (out) writeInfo(out.split("\n").join(" "));
-    } catch (e) {
-      writeWarn("db clear helper: " + e.message);
-    }
+  let blocked = "";
+  if (!dbPath) blocked = "session database not found";
+  else if (!fs.existsSync(dbTools)) blocked = "db helper missing: " + dbTools;
+  else if (!testNodeSqlite()) blocked = "node:sqlite unavailable (node 22.5+ required)";
+  if (blocked) {
+    writeWarn("db clear skipped: " + blocked);
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    const out = childProcess.execSync(
+      `"${process.execPath}" "${dbTools}" clear "${dbPath}"${target ? ` "${target}"` : ""}`,
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).trim();
+    if (out) writeInfo(out.split("\n").join(" "));
+  } catch (e) {
+    writeWarn("db clear helper: " + e.message);
+    process.exitCode = 1;
+    return;
   }
   writeOk("done. next 'continue' re-enters cleanly");
 }
 
 function readCrontab() {
   try {
-    return childProcess.execSync("crontab -l 2>/dev/null", {
+    return childProcess.execSync("crontab -l", {
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", "pipe"],
     });
-  } catch {
-    return "";
+  } catch (e) {
+    // "no crontab for <user>" is an empty base, not a read failure.
+    if (e && e.status === 1 && /no crontab/i.test(String(e.stderr || ""))) return "";
+    return null;
   }
 }
 
 function updateCrontab(marker, line) {
   if (process.platform !== "linux") return false;
-  const existing = readCrontab()
+  const base = readCrontab();
+  if (base === null) {
+    writeWarn("crontab read failed, leaving crontab untouched");
+    return false;
+  }
+  const existing = base
     .split("\n")
     .filter((item) => item && !item.includes(marker));
   if (line) existing.push(line);
@@ -1226,6 +1242,7 @@ function updateCrontab(marker, line) {
 
 const WATCH_PID_FILE = path.join(configDir, "unlimited-watch.pid");
 const WATCH_LOG_FILE = path.join(configDir, "unlimited-watch.log");
+const WATCH_CRON_MARKER = "# opencode-unlimited watch start";
 
 function getWatchPid() {
   const raw = readTextFile(WATCH_PID_FILE);
@@ -1267,16 +1284,22 @@ function stopWatcher() {
     try {
       process.kill(pid, "SIGTERM");
       writeOk(`watcher stopped (pid ${pid})`);
-    } catch {}
+    } catch (e) {
+      writeBad("could not stop watcher: " + e.message);
+      return false;
+    }
   }
   try {
     fs.unlinkSync(WATCH_PID_FILE);
   } catch {}
+  return true;
 }
 
 function getWatchAutostartState() {
   if (process.platform !== "linux") return "not supported (linux only)";
-  return readCrontab().includes(" watch start") ? "installed" : "absent";
+  const cron = readCrontab();
+  if (cron === null) return "unknown (crontab unreadable)";
+  return cron.includes(WATCH_CRON_MARKER) ? "installed" : "absent";
 }
 
 function installWatchAutostart() {
@@ -1285,14 +1308,15 @@ function installWatchAutostart() {
     return;
   }
   const cli = path.join(rootDir, "bin", "opencode-unlimited");
-  if (updateCrontab(" watch start", `@reboot /usr/bin/env node "${cli}" watch start >/dev/null 2>&1`)) {
+  const cronLine = `@reboot /usr/bin/env node "${cli}" watch start >/dev/null 2>&1 ${WATCH_CRON_MARKER}`;
+  if (updateCrontab(WATCH_CRON_MARKER, cronLine)) {
     writeOk("autostart installed: watcher restarts on boot (crontab @reboot)");
   }
 }
 
 function removeWatchAutostart() {
   if (process.platform !== "linux") return;
-  if (updateCrontab(" watch start", "")) {
+  if (updateCrontab(WATCH_CRON_MARKER, "")) {
     writeOk("autostart removed: watcher no longer starts on boot");
   }
 }
@@ -1302,12 +1326,20 @@ function cmdWatch(rest) {
   switch (sub) {
     case "start":
     case "on":
-      startWatcher();
+      if (!startWatcher()) {
+        writeBad("watch start failed, nothing was started");
+        process.exitCode = 1;
+        return;
+      }
       installWatchAutostart();
       break;
     case "stop":
     case "off":
-      stopWatcher();
+      if (!stopWatcher()) {
+        writeBad("watch stop failed, the watcher pid was left in place");
+        process.exitCode = 1;
+        return;
+      }
       removeWatchAutostart();
       break;
     case "status":
