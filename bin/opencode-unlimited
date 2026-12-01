@@ -1177,6 +1177,153 @@ function cmdWarp(rest) {
   }
 }
 
+function cmdClear(rest) {
+  const target = rest.find((item) => item && !item.startsWith("-"));
+  writeStep("==> clearing stored free-limit errors");
+  removeStuckErrors();
+  const dbTools = path.join(rootDir, "lib", "db-tools.js");
+  const dbPath = getDatabasePath();
+  if (dbPath && fs.existsSync(dbTools) && testNodeSqlite()) {
+    try {
+      const out = childProcess.execSync(
+        `"${process.execPath}" "${dbTools}" clear "${dbPath}"${target ? ` "${target}"` : ""}`,
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      ).trim();
+      if (out) writeInfo(out.split("\n").join(" "));
+    } catch (e) {
+      writeWarn("db clear helper: " + e.message);
+    }
+  }
+  writeOk("done. next 'continue' re-enters cleanly");
+}
+
+function readCrontab() {
+  try {
+    return childProcess.execSync("crontab -l 2>/dev/null", {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return "";
+  }
+}
+
+function updateCrontab(marker, line) {
+  if (process.platform !== "linux") return false;
+  const existing = readCrontab()
+    .split("\n")
+    .filter((item) => item && !item.includes(marker));
+  if (line) existing.push(line);
+  const text = existing.join("\n") + (existing.length ? "\n" : "");
+  try {
+    childProcess.execSync("crontab -", { input: text, stdio: ["pipe", "ignore", "ignore"] });
+    return true;
+  } catch (e) {
+    writeWarn("crontab update failed: " + e.message);
+    return false;
+  }
+}
+
+const WATCH_PID_FILE = path.join(configDir, "unlimited-watch.pid");
+const WATCH_LOG_FILE = path.join(configDir, "unlimited-watch.log");
+
+function getWatchPid() {
+  const raw = readTextFile(WATCH_PID_FILE);
+  if (raw && /^\d+$/.test(raw.trim())) return parseInt(raw.trim(), 10);
+  return 0;
+}
+
+function startWatcher() {
+  const watcherJs = path.join(rootDir, "lib", "watcher.js");
+  if (!fs.existsSync(watcherJs)) {
+    writeBad(`watcher not found: ${watcherJs}`);
+    return false;
+  }
+  const pid = getWatchPid();
+  if (pid > 0 && isProcessRunning(pid)) {
+    writeInfo(`watcher already running (pid ${pid})`);
+    return true;
+  }
+  const outFd = fs.openSync(WATCH_LOG_FILE, "a");
+  const child = childProcess.spawn(process.execPath, [watcherJs], {
+    detached: true,
+    stdio: ["ignore", outFd, outFd],
+  });
+  child.unref();
+  writeTextFile(WATCH_PID_FILE, String(child.pid));
+  const start = Date.now();
+  while (Date.now() - start < 800) {}
+  if (isProcessRunning(child.pid)) {
+    writeOk(`watcher running (pid ${child.pid}), log ${WATCH_LOG_FILE}`);
+    return true;
+  }
+  writeBad("watcher exited, see the log");
+  return false;
+}
+
+function stopWatcher() {
+  const pid = getWatchPid();
+  if (pid > 0 && isProcessRunning(pid)) {
+    try {
+      process.kill(pid, "SIGTERM");
+      writeOk(`watcher stopped (pid ${pid})`);
+    } catch {}
+  }
+  try {
+    fs.unlinkSync(WATCH_PID_FILE);
+  } catch {}
+}
+
+function getWatchAutostartState() {
+  if (process.platform !== "linux") return "not supported (linux only)";
+  return readCrontab().includes(" watch start") ? "installed" : "absent";
+}
+
+function installWatchAutostart() {
+  if (process.platform !== "linux") {
+    writeInfo("autostart via cron is linux-only, skipped");
+    return;
+  }
+  const cli = path.join(rootDir, "bin", "opencode-unlimited");
+  if (updateCrontab(" watch start", `@reboot /usr/bin/env node "${cli}" watch start >/dev/null 2>&1`)) {
+    writeOk("autostart installed: watcher restarts on boot (crontab @reboot)");
+  }
+}
+
+function removeWatchAutostart() {
+  if (process.platform !== "linux") return;
+  if (updateCrontab(" watch start", "")) {
+    writeOk("autostart removed: watcher no longer starts on boot");
+  }
+}
+
+function cmdWatch(rest) {
+  const sub = rest.length >= 1 ? rest[0].toLowerCase() : "status";
+  switch (sub) {
+    case "start":
+    case "on":
+      startWatcher();
+      installWatchAutostart();
+      break;
+    case "stop":
+    case "off":
+      stopWatcher();
+      removeWatchAutostart();
+      break;
+    case "status":
+    default: {
+      const pid = getWatchPid();
+      if (pid > 0 && isProcessRunning(pid)) {
+        writeOk(`watcher running (pid ${pid}), log ${WATCH_LOG_FILE}`);
+      } else {
+        writeInfo("watcher not running");
+      }
+      writeInfo(`autostart : ${getWatchAutostartState()}`);
+      break;
+    }
+  }
+}
+
 function cmdRun(rest) {
   if (rest.length === 0) {
     writeBad("usage: opencode-unlimited run <opencode args>");
@@ -1356,6 +1503,8 @@ function cmdHelp() {
   writeInfo("proxy off            drop the upstream, direct egress");
   writeInfo("proxy status         show the current upstream");
   writeInfo("warp on|off|rotate   Cloudflare WARP path (optional)");
+  writeInfo("clear [path]         strip stored free-limit errors from sessions");
+  writeInfo("watch start|stop     background auto: rotate + clear on free-limit");
   writeInfo("run <args...>        run opencode, rotate on free-limit");
   writeInfo("doctor               check node, service, plugin, identity");
   writeInfo("uninstall            remove plugin, slash commands, state");
@@ -1394,6 +1543,12 @@ switch (command) {
     break;
   case "warp":
     cmdWarp(rest);
+    break;
+  case "clear":
+    cmdClear(rest);
+    break;
+  case "watch":
+    cmdWatch(rest);
     break;
   case "run":
     cmdRun(rest);
