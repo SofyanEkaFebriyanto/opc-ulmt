@@ -941,7 +941,7 @@ module.exports = {
 node scripts/test-warp.js
 ```
 
-Expected: `17 passed`.
+Expected: `18 passed`.
 
 - [ ] **Step 7: Commit**
 
@@ -1303,7 +1303,7 @@ Tambahkan ke blok export:
 node scripts/test-warp.js
 ```
 
-Expected: `23 passed`.
+Expected: `24 passed`.
 
 - [ ] **Step 6: Commit**
 
@@ -1795,7 +1795,7 @@ Tambahkan `rotateUntilNewBlock` ke blok export.
 node scripts/test-warp.js
 ```
 
-Expected: `30 passed`.
+Expected: `31 passed`.
 
 - [ ] **Step 6: Commit**
 
@@ -2165,7 +2165,7 @@ Tambahkan ke blok export:
 node scripts/test-warp.js
 ```
 
-Expected: `36 passed`.
+Expected: `37 passed`.
 
 - [ ] **Step 6: Commit**
 
@@ -2974,7 +2974,7 @@ node scripts/test-warp.js
 node --check bin/opencode-unlimited
 ```
 
-Expected: `39 passed`; syntax CLI valid.
+Expected: `40 passed`; syntax CLI valid.
 
 - [ ] **Step 7: Commit**
 
@@ -3139,7 +3139,7 @@ node --check lib/watcher.js
 node scripts/test-warp.js
 ```
 
-Expected: syntax valid; `40 passed`.
+Expected: syntax valid; `41 passed`.
 
 - [ ] **Step 8: Commit**
 
@@ -3257,7 +3257,7 @@ node scripts/test-warp.js
 git diff --check
 ```
 
-Expected: tidak ada error sintaks; `40 passed`; tidak ada whitespace error.
+Expected: tidak ada error sintaks; `41 passed`; tidak ada whitespace error.
 
 - [ ] **Step 6: Commit**
 
