@@ -265,6 +265,14 @@ Requirements:
 - `sudo` for `warp migrate` only, to disable the old `warp-rotator` service.
 - macOS and Windows use the Cloudflare WARP client; `setup-macos.sh` and `setup-windows.ps1` install it if needed.
 
+If an active `warp-rotator` unit is already running, `setup-linux.sh` leaves the current route untouched and prints the migration path. Run it when you are ready:
+
+```bash
+sudo systemctl disable --now warp-rotator
+opencode-unlimited warp migrate
+opencode-unlimited watch start
+```
+
 ```bash
 opencode-unlimited warp migrate --dry-run
 opencode-unlimited warp migrate
