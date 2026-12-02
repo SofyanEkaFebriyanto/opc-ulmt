@@ -67,24 +67,32 @@ function writeStep(text) {
   console.log(text);
 }
 
+const USE_COLOR = !process.env.NO_COLOR
+  && process.env.TERM !== "dumb"
+  && Boolean(process.stdout.isTTY);
+
+function paint(code, text) {
+  return USE_COLOR ? `\x1b[${code}m${text}\x1b[0m` : text;
+}
+
 function writeOk(text) {
   if (QUIET_OUTPUT) return;
-  console.log(`  \x1b[32m[+]\x1b[0m ${text}`);
+  console.log(`  ${paint(32, "[+]")} ${text}`);
 }
 
 function writeWarn(text) {
   if (QUIET_OUTPUT) return;
-  console.log(`  \x1b[33m[!]\x1b[0m ${text}`);
+  console.log(`  ${paint(33, "[!]")} ${text}`);
 }
 
 function writeBad(text) {
   if (QUIET_OUTPUT) return;
-  console.log(`  \x1b[31m[x]\x1b[0m ${text}`);
+  console.log(`  ${paint(31, "[x]")} ${text}`);
 }
 
 function writeInfo(text) {
   if (QUIET_OUTPUT) return;
-  console.log(`      \x1b[90m${text}\x1b[0m`);
+  console.log(`      ${paint(90, text)}`);
 }
 
 function newHex(bytes) {
