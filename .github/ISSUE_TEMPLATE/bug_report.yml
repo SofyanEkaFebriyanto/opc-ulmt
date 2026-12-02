@@ -1,0 +1,99 @@
+name: Bug report
+description: A command failed, printed the wrong result, or changed state it should not have.
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. The fastest way to a fix is a reproducible command and its full output.
+
+        Please redact home directory names, proxy credentials, tokens, and session content.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Preflight
+      options:
+        - label: I searched existing issues and discussions for this problem.
+          required: true
+        - label: I am on the latest release, or on `main` after a fresh pull.
+          required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you expect, and what did you get instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Command and output
+      description: Paste the exact command and the full output.
+      render: shell
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Linux
+        - macOS
+        - Windows 11
+        - Windows 10
+        - WSL
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: build
+    attributes:
+      label: Build
+      description: The Node build runs on Linux, macOS, and npm. The PowerShell build runs on Windows.
+      options:
+        - Node build (Linux, macOS, npm)
+        - PowerShell build (Windows)
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: OpenCode-Unlimited version
+      description: The release tag, or the commit you are running.
+      placeholder: 1.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: node
+    attributes:
+      label: Node version
+      description: Output of `node --version`.
+      placeholder: v24.22.3
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Doctor output
+      description: Paste `opencode-unlimited doctor`, and `opencode-unlimited warp doctor` if the problem involves WARP.
+      render: shell
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Logs, screenshots, workarounds you tried, or a guess at the cause.
+    validations:
+      required: false

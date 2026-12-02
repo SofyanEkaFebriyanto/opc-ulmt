@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Setup help and usage questions
+    url: https://github.com/SofyanEkaFebriyanto/opc-ulmt/discussions
+    about: Ask in Discussions. Issues are for reproducible bugs and concrete proposals.
+  - name: Security report
+    url: https://github.com/SofyanEkaFebriyanto/opc-ulmt/security/advisories/new
+    about: Report a vulnerability privately. Do not open a public issue.
+  - name: Discord
+    url: https://discord.gg/8RfQBJh5JZ
+    about: Faster, less structured questions.
