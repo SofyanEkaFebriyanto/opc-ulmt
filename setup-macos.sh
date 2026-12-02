@@ -250,7 +250,13 @@ download_root() {
 
   mkdir -p "$TMP_DIR/extract"
   tar -xzf "$archive_file" -C "$TMP_DIR/extract" || fail "archive is not a valid .tar.gz"
-  src="$(find "$TMP_DIR/extract" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+  src=""
+  for candidate in "$TMP_DIR/extract"/*; do
+    if [ -d "$candidate" ]; then
+      src="$candidate"
+      break
+    fi
+  done
   [ -n "$src" ] || fail "archive did not contain a directory"
   [ -f "$src/bin/opencode-unlimited" ] || fail "archive does not look like $REPO"
   rm -rf "$APP_ROOT"
