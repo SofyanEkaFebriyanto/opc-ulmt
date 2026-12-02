@@ -71,4 +71,4 @@ Untouched:
 4. `gh api repos/SofyanEkaFebriyanto/opc-ulmt/community/profile` reports 100%.
 5. Release `v1.1.0` exists with zip, tar.gz, `SHA256SUMS`, and Scoop manifest.
 6. `npm view opc-ulmt version` returns `1.1.0`.
-7. No `Tazmyan` or `LarpCode` string in the tree.
+7. No reference to the previous upstream repository name remains in the tree.
