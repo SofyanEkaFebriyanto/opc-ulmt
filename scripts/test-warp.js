@@ -795,6 +795,112 @@ test("portOwner: distinguishes free, owned, and unavailable probes", () => {
   }
 });
 
+test("migrate: dry-run reports the plan without sudo or tunnel changes", () => {
+  const tmp = tempPaths();
+  const calls = { sudo: 0, start: 0 };
+  const run = (cmd, args) => {
+    if (cmd === "systemctl" && args[0] === "list-unit-files") {
+      return { status: 0, stdout: "warp-rotator.service enabled\n", stderr: "", error: "" };
+    }
+    if (cmd === "systemctl" && args[0] === "is-active") {
+      return { status: 0, stdout: "active\n", stderr: "", error: "" };
+    }
+    if (cmd === "pgrep") {
+      return { status: 1, stdout: "", stderr: "", error: "" };
+    }
+    if (cmd === "sudo") {
+      calls.sudo += 1;
+      return { status: 0, stdout: "", stderr: "", error: "" };
+    }
+    return { status: 0, stdout: "", stderr: "", error: "" };
+  };
+  try {
+    const result = engine.migrate({
+      paths: tmp.paths,
+      dryRun: true,
+      platform: "linux",
+      deps: {
+        run,
+        portOwner: () => ({ listening: false, pid: 0 }),
+        startTunnel: () => {
+          calls.start += 1;
+        },
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.result, "dry-run");
+    assert.equal(result.plan.active, true);
+    assert.equal(calls.sudo, 0);
+    assert.equal(calls.start, 0);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("migrate: sudo failure stops before touching the tunnel", () => {
+  const tmp = tempPaths();
+  const calls = { start: 0 };
+  fs.mkdirSync(path.join(tmp.paths.legacyDir, "configs"), { recursive: true });
+  fs.writeFileSync(path.join(tmp.paths.legacyDir, "configs", "old.conf"), "secret\n");
+  const run = (cmd, args) => {
+    if (cmd === "systemctl" && args[0] === "list-unit-files") {
+      return { status: 0, stdout: "warp-rotator.service enabled\n", stderr: "", error: "" };
+    }
+    if (cmd === "systemctl" && args[0] === "is-active") {
+      return { status: 0, stdout: "active\n", stderr: "", error: "" };
+    }
+    if (cmd === "pgrep") {
+      return { status: 1, stdout: "", stderr: "", error: "" };
+    }
+    if (cmd === "sudo") {
+      return { status: 1, stdout: "", stderr: "sudo: a password is required", error: "" };
+    }
+    return { status: 0, stdout: "", stderr: "", error: "" };
+  };
+  try {
+    const result = engine.migrate({
+      paths: tmp.paths,
+      platform: "linux",
+      deps: {
+        run,
+        portOwner: () => ({ listening: false, pid: 0 }),
+        startTunnel: () => {
+          calls.start += 1;
+        },
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 2);
+    assert.equal(result.reason, "service-stop-failed");
+    assert.equal(calls.start, 0);
+    assert.equal(fs.statSync(result.backupDir).mode & 0o777, 0o700);
+    assert.equal(
+      fs.statSync(path.join(result.backupDir, "configs", "old.conf")).mode & 0o777,
+      0o600,
+    );
+    assert.equal(fs.existsSync(path.join(tmp.paths.legacyDir, "configs", "old.conf")), true);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("copyDirWithModes: creates 700 dirs and 600 files", () => {
+  const tmp = tempPaths();
+  try {
+    const source = path.join(tmp.root, "source");
+    const target = path.join(tmp.root, "target");
+    fs.mkdirSync(path.join(source, "nested"), { recursive: true });
+    fs.writeFileSync(path.join(source, "nested", "file.txt"), "x\n");
+    fs.chmodSync(path.join(source, "nested", "file.txt"), 0o644);
+    const count = engine.copyDirWithModes(source, target);
+    assert.equal(count, 1);
+    assert.equal(fs.statSync(target).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(path.join(target, "nested", "file.txt")).mode & 0o777, 0o600);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
 if (failed > 0) {
   console.error(`\n${failed} failed, ${passed} passed`);
   process.exit(1);

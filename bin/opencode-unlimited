@@ -1397,6 +1397,46 @@ function cmdWarpBackend(rest) {
   writeOk(`backend set to ${value}`);
 }
 
+function cmdWarpMigrate(rest) {
+  const flags = parseWarpFlags(rest);
+  const paths = getWarpPaths();
+  const result = warpEngine.migrate({
+    paths,
+    dryRun: flags.dryRun,
+    port: WARP_TUNNEL_PORT,
+  });
+  if (flags.json) {
+    console.log(JSON.stringify(result));
+  } else if (flags.dryRun && result.ok) {
+    writeStep("==> migrate dry-run");
+    const unit = result.plan.unitExists
+      ? result.plan.active
+        ? "warp-rotator active"
+        : "warp-rotator inactive"
+      : "not installed";
+    writeInfo(`unit       : ${unit}`);
+    writeInfo(`legacy pids: ${result.plan.legacyPids.join(", ") || "none"}`);
+    writeInfo(`backup to  : ${result.plan.backupDir}`);
+    writeInfo(`port       : ${result.plan.port}`);
+  } else if (!result.ok) {
+    writeBad(`migrate aborted: ${result.reason}${result.error ? " (" + result.error + ")" : ""}`);
+    if (result.manual) writeInfo(result.manual);
+  } else {
+    const cfg = getConfig();
+    cfg.proxy = `socks5://127.0.0.1:${WARP_TUNNEL_PORT}`;
+    cfg.ipMode = "warp";
+    saveConfig(cfg);
+    if (!applyProxy(cfg)) {
+      process.exitCode = 1;
+      return;
+    }
+    restartService();
+    installWarpAutostart();
+    writeOk(`migrated, backup at ${result.backupDir}`);
+  }
+  process.exitCode = result.ok ? 0 : result.code || 1;
+}
+
 function cmdWarp(rest) {
   const sub = rest.length >= 1 ? String(rest[0]).toLowerCase() : "status";
   switch (sub) {
@@ -1418,12 +1458,15 @@ function cmdWarp(rest) {
     case "doctor":
       cmdWarpDoctor();
       break;
+    case "migrate":
+      cmdWarpMigrate(rest.slice(1));
+      break;
     case "backend":
       cmdWarpBackend(rest.slice(1));
       break;
     default:
       writeBad(`unknown warp command: ${sub}`);
-      writeInfo("usage: warp on|off|rotate|ensure|status|doctor|backend");
+      writeInfo("usage: warp on|off|rotate|ensure|status|doctor|backend|migrate");
       process.exitCode = 2;
       break;
   }
@@ -1790,6 +1833,7 @@ function cmdHelp() {
   writeInfo("warp rotate          move to a different quota block or fail honestly");
   writeInfo("warp ensure          idempotent boot path: tunnel, bridge, service env");
   writeInfo("warp status|doctor   backend, block, binaries, port, legacy service");
+  writeInfo("warp migrate         migrate from ~/.9router-warp (linux)");
   writeInfo("warp backend MODE    wgcf|cli|auto");
   writeInfo("clear [path]         strip stored free-limit errors from sessions");
   writeInfo("watch start|stop     background auto: rotate + clear on free-limit");
