@@ -1417,17 +1417,28 @@ function cmdWarpBackend(rest) {
 function cmdWarpMigrate(rest) {
   const flags = parseWarpFlags(rest);
   const paths = getWarpPaths();
-  let result = warpEngine.migrate({
-    paths,
-    dryRun: flags.dryRun,
-    port: WARP_TUNNEL_PORT,
-  });
+  let result;
+  try {
+    result = warpEngine.migrate({
+      paths,
+      dryRun: flags.dryRun,
+      port: WARP_TUNNEL_PORT,
+    });
+  } catch (error) {
+    result = {
+      ok: false,
+      code: 1,
+      reason: "migrate-failed",
+      error: warpEngine.redact(error.message),
+      manual: "check permissions and retry warp migrate",
+    };
+  }
   if (result.ok && !flags.dryRun) {
-    const commitFailed = (reason, error) => {
+    const commitFailed = (reason, error, manual) => {
       try {
         warpEngine.saveState(paths, {
           lastResult: "migrate-commit-failed",
-          lastError: reason,
+          lastError: error || reason,
         });
       } catch {}
       return {
@@ -1437,7 +1448,7 @@ function cmdWarpMigrate(rest) {
         result: "commit-failed",
         reason,
         error: warpEngine.redact(error || ""),
-        manual: "fix the proxy and retry warp migrate",
+        manual,
       };
     };
     const commit = () => {
@@ -1446,12 +1457,22 @@ function cmdWarpMigrate(rest) {
         cfg.proxy = `socks5://127.0.0.1:${WARP_TUNNEL_PORT}`;
         cfg.ipMode = "warp";
         saveConfig(cfg);
-        if (!applyProxy(cfg)) return commitFailed("proxy-apply-failed", "proxy apply failed");
+        if (!applyProxy(cfg)) {
+          return commitFailed(
+            "proxy-apply-failed",
+            "proxy apply failed",
+            "fix the proxy and retry warp migrate",
+          );
+        }
         restartService();
         installWarpAutostart();
         return result;
       } catch (error) {
-        return commitFailed("commit-failed", error.message);
+        return commitFailed(
+          "commit-failed",
+          error.message,
+          "check permissions and retry warp migrate",
+        );
       }
     };
     result = flags.json ? withQuiet(commit) : commit();
@@ -1484,8 +1505,13 @@ function cmdWarpMigrate(rest) {
     writeBad(`migrate aborted: ${result.reason}${result.error ? " (" + result.error + ")" : ""}`);
     if (result.manual) writeInfo(result.manual);
     if (result.backupDir) writeInfo(`backup at ${result.backupDir}`);
+    if (result.rollback) {
+      if (result.rollback.restored) writeInfo("previous tunnel restored");
+      else if (result.rollback.error) writeInfo(`rollback: ${result.rollback.error}`);
+      writeInfo(`legacy service restored: ${result.legacyRestored === true ? "yes" : "no"}`);
+    }
   } else {
-    writeOk(`migrated, backup at ${result.backupDir}`);
+    writeOk(result.backupDir ? `migrated, backup at ${result.backupDir}` : "migrated");
   }
   process.exitCode = result.ok ? 0 : result.code || 1;
 }
