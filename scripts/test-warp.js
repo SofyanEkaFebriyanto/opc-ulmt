@@ -830,6 +830,7 @@ test("migrate: dry-run reports the plan without sudo or tunnel changes", () => {
     assert.equal(result.ok, true);
     assert.equal(result.result, "dry-run");
     assert.equal(result.plan.active, true);
+    assert.equal(result.plan.portOk, true);
     assert.equal(calls.sudo, 0);
     assert.equal(calls.start, 0);
   } finally {
@@ -892,10 +893,265 @@ test("copyDirWithModes: creates 700 dirs and 600 files", () => {
     fs.mkdirSync(path.join(source, "nested"), { recursive: true });
     fs.writeFileSync(path.join(source, "nested", "file.txt"), "x\n");
     fs.chmodSync(path.join(source, "nested", "file.txt"), 0o644);
+    fs.symlinkSync(path.join(source, "nested", "file.txt"), path.join(source, "link.txt"));
     const count = engine.copyDirWithModes(source, target);
     assert.equal(count, 1);
+    assert.equal(fs.existsSync(path.join(target, "link.txt")), false);
     assert.equal(fs.statSync(target).mode & 0o777, 0o700);
     assert.equal(fs.statSync(path.join(target, "nested", "file.txt")).mode & 0o777, 0o600);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+function migrateSystemRun(options = {}) {
+  const calls = { disable: 0, enable: 0, sudo: 0 };
+  let active = Boolean(options.active);
+  let enabled = Boolean(options.enabled);
+  const run = (cmd, args) => {
+    const listArgs = args || [];
+    if (cmd === "systemctl" && listArgs[0] === "list-unit-files") {
+      return options.unitExists === false
+        ? { status: 1, stdout: "", stderr: "", error: "" }
+        : { status: 0, stdout: "warp-rotator.service enabled\n", stderr: "", error: "" };
+    }
+    if (cmd === "systemctl" && listArgs[0] === "is-active") {
+      return {
+        status: 0,
+        stdout: (active ? "active" : "inactive") + "\n",
+        stderr: "",
+        error: "",
+      };
+    }
+    if (cmd === "systemctl" && listArgs[0] === "is-enabled") {
+      return {
+        status: 0,
+        stdout: (enabled ? "enabled" : "disabled") + "\n",
+        stderr: "",
+        error: "",
+      };
+    }
+    if (cmd === "pgrep") {
+      return options.pgrep || { status: 1, stdout: "", stderr: "", error: "" };
+    }
+    if (cmd === "sudo") {
+      calls.sudo += 1;
+      const res = options.sudo || { status: 0, stdout: "", stderr: "", error: "" };
+      if (listArgs.includes("disable")) {
+        calls.disable += 1;
+        if (res.status === 0) {
+          active = false;
+          enabled = false;
+        }
+      }
+      if (listArgs.includes("enable")) {
+        calls.enable += 1;
+        if (res.status === 0) {
+          active = true;
+          enabled = true;
+        }
+      }
+      return res;
+    }
+    if (cmd === "/fake/wgcf") {
+      if (listArgs[0] === "register") {
+        const at = listArgs.indexOf("--config");
+        fs.writeFileSync(listArgs[at + 1], "private_key = x\naccess_token = y\n");
+      }
+      if (listArgs[0] === "generate") {
+        const at = listArgs.indexOf("--profile");
+        fs.writeFileSync(listArgs[at + 1], profileText());
+      }
+      return { status: 0, stdout: "", stderr: "", error: "" };
+    }
+    return { status: 0, stdout: "", stderr: "", error: "" };
+  };
+  return { calls, run };
+}
+
+test("migrate: late tunnel failure rolls back and re-enables the legacy unit", () => {
+  const tmp = tempPaths();
+  fs.mkdirSync(path.join(tmp.paths.legacyDir, "configs"), { recursive: true });
+  fs.writeFileSync(path.join(tmp.paths.legacyDir, "configs", "old.conf"), "secret\n");
+  fs.writeFileSync(tmp.paths.accountFile, "private_key = x\naccess_token = y\n", { mode: 0o600 });
+  const fake = migrateSystemRun({ active: true, enabled: true });
+  const calls = { start: 0, stop: 0 };
+  try {
+    const result = engine.migrate({
+      paths: tmp.paths,
+      platform: "linux",
+      binaries: { wgcf: "/fake/wgcf", wireproxy: "/fake/wireproxy", warpCli: "" },
+      deps: {
+        run: fake.run,
+        portOwner: () => ({ listening: false, pid: 0 }),
+        startTunnel: () => {
+          calls.start += 1;
+          if (calls.start > 1) throw new Error("boom");
+        },
+        stopTunnel: () => {
+          calls.stop += 1;
+          return { stopped: true };
+        },
+        tunnelHealth: () => ({ ok: true, ip: "1.2.3.4", block: "1.2.3.0/24" }),
+        sleep: () => {},
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 1);
+    assert.equal(result.reason, "migrate-failed");
+    assert.match(result.error, /boom/);
+    assert.match(result.manual, /systemctl enable --now warp-rotator/);
+    assert.equal(fake.calls.disable, 1);
+    assert.equal(fake.calls.enable, 1);
+    assert.equal(result.legacyRestored, true);
+    assert.equal(result.rollback.restored, false);
+    assert.equal(calls.start, 2);
+    assert.equal(fs.existsSync(result.backupDir), true);
+    assert.equal(fs.existsSync(path.join(result.backupDir, "configs", "old.conf")), true);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("migrate: a port owned by a legacy pid passes preflight", () => {
+  const tmp = tempPaths();
+  const legacyBin = path.join(tmp.paths.legacyDir, "bin", "wireproxy");
+  const fake = migrateSystemRun({
+    active: false,
+    enabled: false,
+    pgrep: {
+      status: 0,
+      stdout: `4242 ${legacyBin} --config ${path.join(tmp.paths.legacyDir, "wireproxy.conf")}\n`,
+      stderr: "",
+      error: "",
+    },
+  });
+  try {
+    const result = engine.migrate({
+      paths: tmp.paths,
+      platform: "linux",
+      dryRun: true,
+      deps: {
+        run: fake.run,
+        portOwner: () => ({ listening: true, pid: 4242 }),
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.plan.portOk, true);
+    assert.deepEqual(result.plan.legacyPids, [4242]);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("migrate: disables a legacy unit that is enabled but inactive", () => {
+  const tmp = tempPaths();
+  const fake = migrateSystemRun({ active: false, enabled: true });
+  try {
+    const result = engine.migrate({
+      paths: tmp.paths,
+      platform: "linux",
+      binaries: { wgcf: "", wireproxy: "", warpCli: "" },
+      deps: {
+        run: fake.run,
+        portOwner: () => ({ listening: false, pid: 0 }),
+        startTunnel: () => {},
+        stopTunnel: () => ({ stopped: false }),
+        tunnelHealth: () => ({ ok: false, error: "n/a" }),
+        sleep: () => {},
+      },
+    });
+    assert.equal(fake.calls.disable, 1);
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, "migrate-failed");
+    assert.equal(fake.calls.enable, 1);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("migrate: a refused tunnel stop aborts before starting another tunnel", () => {
+  const tmp = tempPaths();
+  fs.writeFileSync(tmp.paths.accountFile, "private_key = x\naccess_token = y\n", { mode: 0o600 });
+  const fake = migrateSystemRun({ active: false, enabled: false });
+  const calls = { start: 0 };
+  try {
+    const result = engine.migrate({
+      paths: tmp.paths,
+      platform: "linux",
+      binaries: { wgcf: "/fake/wgcf", wireproxy: "/fake/wireproxy", warpCli: "" },
+      deps: {
+        run: fake.run,
+        portOwner: () => ({ listening: false, pid: 0 }),
+        startTunnel: () => {
+          calls.start += 1;
+        },
+        stopTunnel: () => ({ stopped: false, foreign: true }),
+        tunnelHealth: () => ({ ok: true, ip: "1.2.3.4", block: "1.2.3.0/24" }),
+        sleep: () => {},
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, "tunnel-stop-refused");
+    assert.equal(calls.start, 1);
+    assert.ok(result.manual);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("legacyWireproxyPids: matches only real legacy wireproxy executables", () => {
+  const tmp = tempPaths();
+  const legacyBin = path.join(tmp.paths.legacyDir, "bin", "wireproxy");
+  const engineBin = path.join(tmp.paths.warpDir, "bin", "wireproxy");
+  const lines = [
+    `1111 ${legacyBin} --config ${path.join(tmp.paths.legacyDir, "wireproxy.conf")}`,
+    `2222 ${engineBin} --config ${path.join(tmp.paths.warpDir, "wireproxy.conf")}`,
+    `3333 nano ${path.join(tmp.paths.legacyDir, "wireproxy.conf")}`,
+    `4444 tail -f ${path.join(tmp.paths.legacyDir, "wireproxy.log")}`,
+  ].join("\n");
+  try {
+    const pids = engine.legacyWireproxyPids({
+      paths: tmp.paths,
+      run: () => ({ status: 0, stdout: lines + "\n", stderr: "", error: "" }),
+    });
+    assert.deepEqual(pids.map((item) => item.pid), [1111]);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("migrate: dry-run is pure and leaves no backup behind", () => {
+  const tmp = tempPaths();
+  const legacyBin = path.join(tmp.paths.legacyDir, "bin", "wireproxy");
+  const fake = migrateSystemRun({
+    active: false,
+    enabled: false,
+    pgrep: {
+      status: 0,
+      stdout: `7777 ${legacyBin} --config ${path.join(tmp.paths.legacyDir, "wireproxy.conf")}\n`,
+      stderr: "",
+      error: "",
+    },
+  });
+  try {
+    const before = fs.readdirSync(tmp.paths.warpDir).sort();
+    const result = engine.migrate({
+      paths: tmp.paths,
+      platform: "linux",
+      dryRun: true,
+      deps: {
+        run: fake.run,
+        portOwner: () => ({ listening: true, pid: 7777 }),
+      },
+    });
+    const after = fs.readdirSync(tmp.paths.warpDir).sort();
+    assert.equal(result.ok, true);
+    assert.equal(result.plan.portOk, true);
+    assert.deepEqual(result.plan.legacyPids, [7777]);
+    assert.equal(after.some((name) => name.startsWith("backup-")), false);
+    assert.deepEqual(after, before);
+    assert.equal(fake.calls.sudo, 0);
   } finally {
     tmp.cleanup();
   }

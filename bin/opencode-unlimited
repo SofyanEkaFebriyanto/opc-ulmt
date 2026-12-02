@@ -49,23 +49,40 @@ const bridgeJs = path.join(rootDir, "lib", "proxy-bridge.js");
 const bundledPlugin = path.join(rootDir, "plugins", "unlimited-shield.js");
 const warpEngine = require(path.join(rootDir, "lib", "warp-engine.js"));
 
+let QUIET_OUTPUT = false;
+
+function withQuiet(fn) {
+  const previous = QUIET_OUTPUT;
+  QUIET_OUTPUT = true;
+  try {
+    return fn();
+  } finally {
+    QUIET_OUTPUT = previous;
+  }
+}
+
 function writeStep(text) {
+  if (QUIET_OUTPUT) return;
   console.log(text);
 }
 
 function writeOk(text) {
+  if (QUIET_OUTPUT) return;
   console.log(`  \x1b[32m[+]\x1b[0m ${text}`);
 }
 
 function writeWarn(text) {
+  if (QUIET_OUTPUT) return;
   console.log(`  \x1b[33m[!]\x1b[0m ${text}`);
 }
 
 function writeBad(text) {
+  if (QUIET_OUTPUT) return;
   console.log(`  \x1b[31m[x]\x1b[0m ${text}`);
 }
 
 function writeInfo(text) {
+  if (QUIET_OUTPUT) return;
   console.log(`      \x1b[90m${text}\x1b[0m`);
 }
 
@@ -1400,11 +1417,38 @@ function cmdWarpBackend(rest) {
 function cmdWarpMigrate(rest) {
   const flags = parseWarpFlags(rest);
   const paths = getWarpPaths();
-  const result = warpEngine.migrate({
+  let result = warpEngine.migrate({
     paths,
     dryRun: flags.dryRun,
     port: WARP_TUNNEL_PORT,
   });
+  if (result.ok && !flags.dryRun) {
+    const commit = () => {
+      const cfg = getConfig();
+      cfg.proxy = `socks5://127.0.0.1:${WARP_TUNNEL_PORT}`;
+      cfg.ipMode = "warp";
+      saveConfig(cfg);
+      if (!applyProxy(cfg)) {
+        try {
+          warpEngine.saveState(paths, {
+            lastResult: "migrate-commit-failed",
+            lastError: "proxy apply failed",
+          });
+        } catch {}
+        return {
+          ...result,
+          ok: false,
+          code: 1,
+          reason: "proxy-apply-failed",
+          manual: "fix the proxy and retry warp migrate",
+        };
+      }
+      restartService();
+      installWarpAutostart();
+      return result;
+    };
+    result = flags.json ? withQuiet(commit) : commit();
+  }
   if (flags.json) {
     console.log(JSON.stringify(result));
   } else if (flags.dryRun && result.ok) {
@@ -1412,26 +1456,28 @@ function cmdWarpMigrate(rest) {
     const unit = result.plan.unitExists
       ? result.plan.active
         ? "warp-rotator active"
-        : "warp-rotator inactive"
+        : result.plan.enabled
+          ? "warp-rotator enabled, inactive"
+          : "warp-rotator inactive"
       : "not installed";
+    const owner = result.plan.owner || {};
+    let portState = "free";
+    if (owner.listening) {
+      portState = result.plan.legacyPids.includes(owner.pid)
+        ? `owned by legacy pid ${owner.pid}`
+        : `owned by pid ${owner.pid}`;
+    }
+    if (!result.plan.portOk) portState = `busy (pid ${owner.pid || "unknown"})`;
     writeInfo(`unit       : ${unit}`);
     writeInfo(`legacy pids: ${result.plan.legacyPids.join(", ") || "none"}`);
     writeInfo(`backup to  : ${result.plan.backupDir}`);
-    writeInfo(`port       : ${result.plan.port}`);
+    writeInfo(`port       : ${result.plan.port} (${portState})`);
+    if (result.plan.unitError) writeWarn(`unit probe: ${result.plan.unitError}`);
   } else if (!result.ok) {
     writeBad(`migrate aborted: ${result.reason}${result.error ? " (" + result.error + ")" : ""}`);
     if (result.manual) writeInfo(result.manual);
+    if (result.backupDir) writeInfo(`backup at ${result.backupDir}`);
   } else {
-    const cfg = getConfig();
-    cfg.proxy = `socks5://127.0.0.1:${WARP_TUNNEL_PORT}`;
-    cfg.ipMode = "warp";
-    saveConfig(cfg);
-    if (!applyProxy(cfg)) {
-      process.exitCode = 1;
-      return;
-    }
-    restartService();
-    installWarpAutostart();
     writeOk(`migrated, backup at ${result.backupDir}`);
   }
   process.exitCode = result.ok ? 0 : result.code || 1;
