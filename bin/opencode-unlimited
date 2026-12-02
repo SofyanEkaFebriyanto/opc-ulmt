@@ -1177,6 +1177,33 @@ function removeWarpAutostart() {
   }
 }
 
+function warpConnected() {
+  const warp = getWarpCli();
+  if (!warp) return false;
+  try {
+    const out = childProcess.execSync(`"${warp}" status`, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return /^Status update: Connected/m.test(out);
+  } catch {
+    return false;
+  }
+}
+
+function waitForWarpConnect(warp, timeoutMs) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      childProcess.execSync(`"${warp}" connect`, { stdio: "ignore" });
+    } catch {}
+    const startWait = Date.now();
+    while (Date.now() - startWait < 500) {}
+    if (warpConnected()) return true;
+  }
+  return false;
+}
+
 function cmdWarpOn() {
   const paths = getWarpPaths();
   const backend = warpEngine.resolveBackend({ paths });
@@ -1188,21 +1215,57 @@ function cmdWarpOn() {
       return;
     }
     try {
-      childProcess.execSync(`"${warp}" mode proxy`, { stdio: "ignore" });
-      childProcess.execSync(`"${warp}" proxy port 40000`, { stdio: "ignore" });
-      childProcess.execSync(`"${warp}" connect`, { stdio: "ignore" });
+      childProcess.execSync(`"${warp}" mode warp`, { stdio: "ignore" });
     } catch {}
-    const cfg = getConfig();
-    cfg.proxy = "socks5://127.0.0.1:40000";
-    cfg.ipMode = "warp";
-    saveConfig(cfg);
-    if (!applyProxy(cfg)) {
-      process.exitCode = 1;
+    const connected = waitForWarpConnect(warp, 15000);
+    if (!connected) {
+      try {
+        childProcess.execSync(`"${warp}" mode proxy`, { stdio: "ignore" });
+        childProcess.execSync(`"${warp}" proxy port 40000`, { stdio: "ignore" });
+      } catch {}
+      const proxyConnected = waitForWarpConnect(warp, 15000);
+      if (!proxyConnected) {
+        writeBad("warp will not connect in either system or proxy mode");
+        writeInfo("check the warp service: warp-cli status, warp-cli disconnect && warp-cli connect");
+        writeInfo("if WARP is unusable, direct egress is kept: opencode-unlimited warp off");
+        stopBridge();
+        const cfg = getConfig();
+        cfg.proxy = "";
+        cfg.ipMode = "manual";
+        saveConfig(cfg);
+        applyProxy(cfg);
+        restartService();
+        process.exitCode = 1;
+        return;
+      }
+      const cfg = getConfig();
+      cfg.proxy = "socks5://127.0.0.1:40000";
+      cfg.ipMode = "warp";
+      saveConfig(cfg);
+      if (!applyProxy(cfg)) {
+        writeBad("upstream check failed, rolling back to direct egress");
+        stopBridge();
+        cfg.proxy = "";
+        cfg.ipMode = "manual";
+        saveConfig(cfg);
+        applyProxy(cfg);
+        restartService();
+        process.exitCode = 1;
+        return;
+      }
+      restartService();
+      installWarpAutostart();
+      writeOk("warp proxy mode on, opencode routed through the bridge");
       return;
     }
+    const cfg = getConfig();
+    cfg.proxy = "";
+    cfg.ipMode = "warp";
+    saveConfig(cfg);
+    applyProxy(cfg);
     restartService();
     installWarpAutostart();
-    writeOk("warp proxy mode on, opencode routed through the bridge");
+    writeOk("warp system mode on, opencode egresses through the WARP tunnel");
     return;
   }
 
@@ -1730,6 +1793,33 @@ function cmdWatch(rest) {
   }
 }
 
+// Disconnect + reconnect WARP and report whether the egress IP actually changed.
+// A fresh IP is what refills the free-tier bucket; rotating the project id does not.
+function rotateWarpIp() {
+  const warp = getWarpCli();
+  if (!warp) return false;
+  const cfg = getConfig();
+  const before = getEgressIp(cfg.proxy, true);
+  try {
+    childProcess.execSync(`"${warp}" disconnect`, { stdio: "ignore" });
+  } catch {}
+  const startWait = Date.now();
+  while (Date.now() - startWait < 2000) {}
+  const reconnected = waitForWarpConnect(warp, 15000);
+  if (!reconnected) {
+    writeWarn("warp reconnection failed, egress unchanged");
+    return false;
+  }
+  const after = getEgressIp(cfg.proxy, true);
+  if (after === before) {
+    writeWarn(`egress ip unchanged: ${after}`);
+    writeInfo("warp does not guarantee a new ip; try again or use a proxy pool");
+    return false;
+  }
+  writeOk(`new egress ip: ${before} -> ${after}`);
+  return true;
+}
+
 function cmdRun(rest) {
   if (rest.length === 0) {
     writeBad("usage: opencode-unlimited run <opencode args>");
@@ -1743,12 +1833,23 @@ function cmdRun(rest) {
       const out = (res.stdout || "") + "\n" + (res.stderr || "");
       if (/Free usage limit reached|used today's free messages/i.test(out)) {
         writeWarn(`free limit hit (attempt ${attempt}/3)`);
-        cmdId([]);
-        const cfg = getConfig();
-        if (cfg.proxy) {
-          applyProxy(cfg);
-          restartService();
+        // The free bucket is per-IP, so refilling it means a new egress IP, not a
+        // new project id. Rotate WARP first; only fall back to an id rotation if
+        // WARP is unavailable (manual mode).
+        const rotated = rotateWarpIp();
+        if (rotated) {
+          const cfg = getConfig();
+          if (cfg.proxy) {
+            applyProxy(cfg);
+            restartService();
+          }
+        } else {
+          cmdId([]);
         }
+        // The limit error sticks in this session's db row; clear it so the
+        // "continue" in the next attempt re-enters cleanly instead of re-reading
+        // the old failure and reporting limit again.
+        removeStuckErrors();
         const startWait = Date.now();
         while (Date.now() - startWait < 2000) {}
         attempt++;
@@ -1763,7 +1864,7 @@ function cmdRun(rest) {
     }
   }
   writeBad("still limited after 3 attempts");
-  writeInfo("new id does not refill the quota, change the connection and run: opencode-unlimited test -live");
+  writeInfo("each attempt rotated the egress ip; a working prompt (opencode-unlimited test -live) is the real signal");
   process.exit(1);
 }
 
