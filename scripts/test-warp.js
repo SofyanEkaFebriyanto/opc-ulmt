@@ -265,6 +265,114 @@ test("log: redacts secrets, mode 600, appends", () => {
   }
 });
 
+test("register: 429 is classified as RATE_LIMIT", () => {
+  const tmp = tempPaths();
+  try {
+    assert.throws(
+      () =>
+        engine.register({
+          paths: tmp.paths,
+          binaries: { wgcf: "/fake/wgcf", wireproxy: "/fake/wireproxy" },
+          accountFile: tmp.paths.accountFile,
+          run: () => ({ status: 22, stdout: "", stderr: "429 Too Many Requests", error: "" }),
+        }),
+      (error) => error.code === "RATE_LIMIT",
+    );
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("register: success writes a 600 account file", () => {
+  const tmp = tempPaths();
+  try {
+    const result = engine.register({
+      paths: tmp.paths,
+      binaries: { wgcf: "/fake/wgcf", wireproxy: "/fake/wireproxy" },
+      accountFile: tmp.paths.accountFile,
+      run: (cmd, args) => {
+        const target = args[args.indexOf("--config") + 1];
+        fs.writeFileSync(target, 'private_key = "x"\naccess_token = "y"\n');
+        return { status: 0, stdout: "registered", stderr: "", error: "" };
+      },
+    });
+    assert.equal(result.accountFile, tmp.paths.accountFile);
+    assert.equal(fs.statSync(tmp.paths.accountFile).mode & 0o777, 0o600);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("startTunnel: configtest failure is fatal and does not spawn", () => {
+  const tmp = tempPaths();
+  try {
+    fs.writeFileSync(tmp.paths.tunnelFile, "[Interface]\n");
+    assert.throws(
+      () =>
+        engine.startTunnel(tmp.paths.tunnelFile, {
+          paths: tmp.paths,
+          binaries: { wgcf: "/fake/wgcf", wireproxy: "/fake/wireproxy" },
+          run: () => ({ status: 1, stdout: "", stderr: "bad config", error: "" }),
+          spawn: () => {
+            throw new Error("must not spawn");
+          },
+        }),
+      /configtest failed/,
+    );
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("stopTunnel: refuses a pid outside the engine dir", () => {
+  const tmp = tempPaths();
+  try {
+    const result = engine.stopTunnel({
+      paths: tmp.paths,
+      pid: process.pid,
+      readCmdline: () => "/usr/bin/foreign-process --flag",
+      sleep: () => {},
+    });
+    assert.equal(result.stopped, false);
+    assert.equal(result.foreign, true);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("tunnelHealth: reports failure without throwing", () => {
+  const tmp = tempPaths();
+  try {
+    const health = engine.tunnelHealth({
+      paths: tmp.paths,
+      port: 51888,
+      trace: () => {
+        throw new Error("no route");
+      },
+    });
+    assert.equal(health.ok, false);
+    assert.match(health.error, /no route/);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("validateAccount: rejects an account without private_key/access_token", () => {
+  const tmp = tempPaths();
+  try {
+    fs.writeFileSync(tmp.paths.accountFile, 'device_id = "x"\n');
+    const result = engine.validateAccount({
+      paths: tmp.paths,
+      accountFile: tmp.paths.accountFile,
+      profileFile: tmp.paths.profileFile,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /private_key|access_token/);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
 if (failed > 0) {
   console.error(`\n${failed} failed, ${passed} passed`);
   process.exit(1);
