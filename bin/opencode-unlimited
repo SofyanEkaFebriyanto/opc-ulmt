@@ -1423,29 +1423,36 @@ function cmdWarpMigrate(rest) {
     port: WARP_TUNNEL_PORT,
   });
   if (result.ok && !flags.dryRun) {
+    const commitFailed = (reason, error) => {
+      try {
+        warpEngine.saveState(paths, {
+          lastResult: "migrate-commit-failed",
+          lastError: reason,
+        });
+      } catch {}
+      return {
+        ...result,
+        ok: false,
+        code: 1,
+        result: "commit-failed",
+        reason,
+        error: warpEngine.redact(error || ""),
+        manual: "fix the proxy and retry warp migrate",
+      };
+    };
     const commit = () => {
-      const cfg = getConfig();
-      cfg.proxy = `socks5://127.0.0.1:${WARP_TUNNEL_PORT}`;
-      cfg.ipMode = "warp";
-      saveConfig(cfg);
-      if (!applyProxy(cfg)) {
-        try {
-          warpEngine.saveState(paths, {
-            lastResult: "migrate-commit-failed",
-            lastError: "proxy apply failed",
-          });
-        } catch {}
-        return {
-          ...result,
-          ok: false,
-          code: 1,
-          reason: "proxy-apply-failed",
-          manual: "fix the proxy and retry warp migrate",
-        };
+      try {
+        const cfg = getConfig();
+        cfg.proxy = `socks5://127.0.0.1:${WARP_TUNNEL_PORT}`;
+        cfg.ipMode = "warp";
+        saveConfig(cfg);
+        if (!applyProxy(cfg)) return commitFailed("proxy-apply-failed", "proxy apply failed");
+        restartService();
+        installWarpAutostart();
+        return result;
+      } catch (error) {
+        return commitFailed("commit-failed", error.message);
       }
-      restartService();
-      installWarpAutostart();
-      return result;
     };
     result = flags.json ? withQuiet(commit) : commit();
   }
