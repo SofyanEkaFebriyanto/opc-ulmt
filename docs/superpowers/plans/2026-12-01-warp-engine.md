@@ -3278,7 +3278,7 @@ git commit -m "docs: document the warp engine and run its tests in CI"
 - Consumes: semua task sebelumnya.
 - Produces: bukti bahwa rotasi, migrasi, watcher, ensure, off/on, failure drill, dan permission sesuai spec.
 
-- [ ] **Step 1: Deploy salinan workspace ke salinan live**
+- [x] **Step 1: Deploy salinan workspace ke salinan live**
 
 ```bash
 cd /home/sofyan/Documents/project/hermes-uncensored/OpenCode-Unlimited
@@ -3293,7 +3293,7 @@ node --check lib/warp-engine.js
 
 Expected: semua syntax valid.
 
-- [ ] **Step 2: Migrasi**
+- [ ] **Step 2: Migrasi** (live: operator-manual setelah `sudo systemctl disable --now warp-rotator`; sandbox: lulus)
 
 ```bash
 opencode-unlimited warp migrate --dry-run
@@ -3304,7 +3304,7 @@ opencode-unlimited warp status
 
 Expected: dry-run mencetak rencana tanpa sudo; migrate sukses dengan backup; `systemctl` mencetak `inactive`; status menunjukkan backend `wgcf`, tunnel hidup di `51888`, dan blok terbaca.
 
-- [ ] **Step 3: Rotasi tiga kali**
+- [x] **Step 3: Rotasi tiga kali**
 
 ```bash
 opencode-unlimited warp rotate
@@ -3314,7 +3314,7 @@ opencode-unlimited warp rotate
 
 Expected: setiap run exit 0 hanya bila blok berubah; bila pool lengket dan percobaan habis, exit 1 dengan pesan `block unchanged after N attempt(s)` dan rollback `restored`.
 
-- [ ] **Step 4: Watcher**
+- [x] **Step 4: Watcher**
 
 ```bash
 opencode-unlimited watch start
@@ -3324,7 +3324,7 @@ tail -f ~/.config/opencode/unlimited-watch.log
 
 Picu baris limit di log OpenCode, lalu expected: rotasi dalam ~10 detik, `warp rotate exit 0`, `stuck limit rows cleared`, `service restart exit 0`. Bila rotasi gagal, log memuat `rotation failed, cooldown until ...` dan tidak ada clear/restart.
 
-- [ ] **Step 5: Ensure, off, dan on**
+- [x] **Step 5: Ensure, off, dan on**
 
 ```bash
 opencode-unlimited warp off
@@ -3336,7 +3336,7 @@ opencode-unlimited warp status
 
 Expected: `warp off` kembali ke egress langsung; `warp on` memulihkan tunnel dan bridge; `warp ensure` menghidupkan kembali tunnel yang mati tanpa registrasi ulang.
 
-- [ ] **Step 6: Failure drill**
+- [x] **Step 6: Failure drill**
 
 ```bash
 OPENCODE_UNLIMITED_WGCF=/bin/false opencode-unlimited warp rotate --attempts 2
@@ -3346,7 +3346,7 @@ opencode-unlimited warp status
 
 Expected: exit 1, pesan jujur, dan tunnel lama tetap hidup (status `health: ok`).
 
-- [ ] **Step 7: Kebocoran secret dan permission**
+- [x] **Step 7: Kebocoran secret dan permission**
 
 ```bash
 grep -ri "private" ~/.config/opencode/unlimited-warp.log ~/.config/opencode/unlimited-warp.json || true
@@ -3355,7 +3355,7 @@ stat -c '%a %n' ~/.config/opencode/unlimited-warp.json ~/.local/share/opencode-u
 
 Expected: grep kosong; state `600`, direktori `700`, akun `600`.
 
-- [ ] **Step 8: Rollback terdokumentasi**
+- [ ] **Step 8: Rollback terdokumentasi** (operator-manual; lihat acceptance doc)
 
 ```bash
 opencode-unlimited warp off
@@ -3366,7 +3366,7 @@ crontab -l | grep "warp ensure" || true
 
 Expected: service lama hidup lagi, rute kembali ke port `51001`, dan tidak ada baris `warp ensure` tersisa.
 
-- [ ] **Step 9: Catat hasil**
+- [x] **Step 9: Catat hasil**
 
 Simpan output acceptance di `docs/superpowers/plans/2026-12-01-warp-engine-acceptance.md` (satu blok per langkah, sertakan exit code dan blok sebelum/sesudah). Commit:
 
