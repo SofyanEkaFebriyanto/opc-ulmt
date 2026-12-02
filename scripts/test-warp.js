@@ -576,6 +576,147 @@ test("rotateUntilNewBlock: unstable samples still succeed on majority and report
   }
 });
 
+test("ensure: healthy tunnel is not started again", () => {
+  const tmp = tempPaths();
+  const calls = [];
+  try {
+    fs.writeFileSync(tmp.paths.tunnelFile, "[Interface]\n");
+    const result = engine.ensure({
+      paths: tmp.paths,
+      deps: {
+        tunnelHealth: () => ({ ok: true, ip: "1.2.3.4", block: "1.2.3.4/32" }),
+        startTunnel: () => calls.push("start"),
+        stopTunnel: () => calls.push("stop"),
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.result, "already-up");
+    assert.deepEqual(calls, []);
+    assert.equal(engine.loadState(tmp.paths).lastBlock, "1.2.3.4/32");
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("ensure: dead tunnel starts the last config", () => {
+  const tmp = tempPaths();
+  const calls = [];
+  let healthCalls = 0;
+  try {
+    fs.writeFileSync(tmp.paths.tunnelFile, "[Interface]\n");
+    const result = engine.ensure({
+      paths: tmp.paths,
+      deps: {
+        tunnelHealth: () => {
+          healthCalls += 1;
+          return healthCalls === 1
+            ? { ok: false, error: "down" }
+            : { ok: true, ip: "5.6.7.8", block: "5.6.7.8/32" };
+        },
+        startTunnel: (file) => calls.push(file),
+        stopTunnel: () => {},
+        sleep: () => {},
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.result, "started");
+    assert.deepEqual(calls, [tmp.paths.tunnelFile]);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("ensure: no tunnel config returns code 2", () => {
+  const tmp = tempPaths();
+  try {
+    const result = engine.ensure({
+      paths: tmp.paths,
+      deps: {
+        tunnelHealth: () => ({ ok: false, error: "down" }),
+        startTunnel: () => {
+          throw new Error("must not start");
+        },
+        stopTunnel: () => {},
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 2);
+    assert.equal(result.reason, "no-tunnel-config");
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("collectStatus: reports backend and the stored block without probing a dead tunnel", () => {
+  const tmp = tempPaths();
+  try {
+    engine.saveState(tmp.paths, {
+      backend: "wgcf",
+      lastIp: "9.9.9.9",
+      lastBlock: "9.9.9.9/32",
+    });
+    const status = engine.collectStatus({
+      paths: tmp.paths,
+      binaries: { wgcf: "/x/wgcf", wireproxy: "/x/wireproxy", warpCli: "" },
+      config: { proxy: "socks5://127.0.0.1:51888", ipMode: "warp" },
+    });
+    assert.equal(status.backend, "wgcf");
+    assert.equal(status.tunnel.running, false);
+    assert.equal(status.tunnel.block, "9.9.9.9/32");
+    assert.equal(status.config.ipMode, "warp");
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("collectDoctor: missing binaries fail the report", () => {
+  const tmp = tempPaths();
+  try {
+    engine.saveState(tmp.paths, { backend: "wgcf" });
+    const report = engine.collectDoctor({
+      paths: tmp.paths,
+      binaries: { wgcf: "", wireproxy: "", warpCli: "" },
+      deps: {
+        run: () => ({ status: 1, stdout: "inactive\n", stderr: "", error: "" }),
+        portOwner: () => ({ listening: false, pid: 0 }),
+      },
+    });
+    assert.equal(report.ok, false);
+    assert.ok(report.checks.some((check) => check.name === "wgcf" && !check.ok));
+    assert.ok(report.checks.some((check) => check.name === "wireproxy" && !check.ok));
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("collectDoctor: active warp-rotator is an error for the wgcf backend", () => {
+  const tmp = tempPaths();
+  try {
+    engine.saveState(tmp.paths, { backend: "wgcf" });
+    const report = engine.collectDoctor({
+      paths: tmp.paths,
+      binaries: { wgcf: "/x/wgcf", wireproxy: "/x/wireproxy", warpCli: "" },
+      deps: {
+        run: (cmd, args) => {
+          if (args && args.includes("is-active")) {
+            return { status: 0, stdout: "active\n", stderr: "", error: "" };
+          }
+          return { status: 1, stdout: "", stderr: "", error: "" };
+        },
+        portOwner: () => ({ listening: false, pid: 0 }),
+      },
+    });
+    assert.equal(report.ok, false);
+    assert.ok(
+      report.checks.some(
+        (check) => check.name === "legacy-service" && !check.ok && check.severity === "error",
+      ),
+    );
+  } finally {
+    tmp.cleanup();
+  }
+});
+
 if (failed > 0) {
   console.error(`\n${failed} failed, ${passed} passed`);
   process.exit(1);
