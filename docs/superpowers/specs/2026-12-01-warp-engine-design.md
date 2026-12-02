@@ -192,7 +192,7 @@ Batas total wall time: 10 menit. Bila terlampaui, hentikan loop dan perlakukan s
 5. Cetak pesan jujur: `blok tidak berubah setelah N percobaan`; exit 1.
 6. Watcher memberi cooldown 5 menit.
 
-Rollback yang sama dijalankan untuk abort 429 di tengah loop (Bagian 6.2 langkah 2) dan untuk kegagalan lock/internal lainnya setelah tunnel lama berhenti.
+Rollback yang sama dijalankan untuk abort 429 di tengah loop (Bagian 6.2 langkah 2) dan untuk kegagalan lock/internal lainnya setelah tunnel lama berhenti. Error yang terjadi sebelum snapshot diambil (misalnya sampler melempar) tidak menjalankan rollback: tunnel lama belum disentuh, dan snapshot dari run sebelumnya tidak boleh menimpa config yang sedang melayani trafik. State tetap dicatat `failed`.
 
 ### 6.5 Aturan verifikasi
 

@@ -3139,7 +3139,7 @@ node --check lib/watcher.js
 node scripts/test-warp.js
 ```
 
-Expected: syntax valid; `51 passed`.
+Expected: syntax valid; `52 passed`.
 
 - [ ] **Step 8: Commit**
 
@@ -3257,7 +3257,7 @@ node scripts/test-warp.js
 git diff --check
 ```
 
-Expected: tidak ada error sintaks; `51 passed`; tidak ada whitespace error.
+Expected: tidak ada error sintaks; `52 passed`; tidak ada whitespace error.
 
 - [ ] **Step 6: Commit**
 

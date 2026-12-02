@@ -19,7 +19,7 @@ cp bin/opencode-unlimited /home/sofyan/OpenCode-Unlimited/bin/
 node --check bin/opencode-unlimited   → exit 0
 node --check lib/watcher.js           → exit 0
 node --check lib/warp-engine.js       → exit 0
-node scripts/test-warp.js             → 51 passed, stderr empty
+node scripts/test-warp.js             → 52 passed, stderr empty
 ```
 
 Perubahan lokal salinan live (`warp-cli` system-mode fallback, `rotateWarpIp` di
@@ -92,7 +92,10 @@ Dua bug nyata ditemukan acceptance dan diperbaiki:
 2. `d1ed3b9` — setelah rollback, tunnel yang dipulihkan bisa mendarat di blok
    berbeda dari `lastBlock` (terbukti: state `.250.136`, live `.132`). Baseline
    rotasi sekarang memakai blok live bila terbaca (state hanya fallback), dan
-   rollback yang sukses me-resample blok tunnel yang dipulihkan. Test `51 passed`.
+   rollback yang sukses me-resample blok tunnel yang dipulihkan. Test `52 passed`.
+3. Final review — error sebelum snapshot (mis. sampler melempar) tidak lagi
+   menjalankan rollback dari snapshot run sebelumnya; tunnel yang sedang hidup
+   dibiarkan utuh. Test `52 passed`.
 
 ## 4. Watcher
 

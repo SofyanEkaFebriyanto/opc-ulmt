@@ -555,6 +555,31 @@ test("rotateUntilNewBlock: a rollback records the block the restored tunnel serv
   }
 });
 
+test("rotateUntilNewBlock: an error before the snapshot leaves the live tunnel alone", () => {
+  const fixture = rotateFixture(["10.0.0.1/32"], { baseline: "10.0.0.1/32" });
+  fixture.deps.sampleBlock = () => {
+    throw new Error("sampler blew up");
+  };
+  try {
+    const result = engine.rotateUntilNewBlock({
+      paths: fixture.tmp.paths,
+      attempts: 2,
+      deps: fixture.deps,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, "error");
+    assert.equal(result.rollback.restored, false);
+    assert.equal(fixture.calls.stop, 0);
+    assert.equal(fixture.calls.start.length, 0);
+    assert.equal(fixture.calls.register, 0);
+    assert.equal(engine.loadState(fixture.tmp.paths).lastResult, "failed");
+    assert.match(fs.readFileSync(fixture.tmp.paths.accountFile, "utf8"), /old/);
+    assert.equal(fs.existsSync(fixture.tmp.paths.lockFile), false);
+  } finally {
+    fixture.tmp.cleanup();
+  }
+});
+
 test("rotateUntilNewBlock: exhausted attempts restore the rollback snapshot", () => {
   const fixture = rotateFixture(
     ["10.0.0.1/32", "10.0.0.1/32", "10.0.0.1/32", "10.0.0.1/32"],
