@@ -373,6 +373,204 @@ test("validateAccount: rejects an account without private_key/access_token", () 
   }
 });
 
+function rotateFixture(blocks, options = {}) {
+  const tmp = tempPaths();
+  const calls = {
+    register: 0,
+    generate: 0,
+    start: [],
+    stop: 0,
+    sleep: [],
+    record: [],
+    restart: 0,
+  };
+  let sampleIndex = 0;
+  const deps = {
+    sampleBlock: () => {
+      const block = blocks[Math.min(sampleIndex, blocks.length - 1)];
+      sampleIndex += 1;
+      return { ip: block.split("/")[0], block, stable: true, samples: [] };
+    },
+    register: ({ accountFile }) => {
+      calls.register += 1;
+      fs.mkdirSync(path.dirname(accountFile), { recursive: true });
+      fs.writeFileSync(accountFile, 'private_key = "new"\naccess_token = "new"\n');
+      return { accountFile };
+    },
+    generateProfile: ({ profileFile }) => {
+      calls.generate += 1;
+      fs.writeFileSync(profileFile, profileText());
+      return { profileFile, profileText: profileText() };
+    },
+    startTunnel: (file) => {
+      calls.start.push(file);
+    },
+    stopTunnel: () => {
+      calls.stop += 1;
+    },
+    tunnelHealth: () => ({ ok: true }),
+    record: (entry) => calls.record.push(entry),
+    restartService: () => {
+      calls.restart += 1;
+    },
+    sleep: (ms) => calls.sleep.push(ms),
+  };
+  fs.writeFileSync(tmp.paths.accountFile, 'private_key = "old"\naccess_token = "old"\n');
+  fs.writeFileSync(tmp.paths.profileFile, profileText());
+  fs.writeFileSync(tmp.paths.tunnelFile, engine.buildTunnelConfig(profileText(), {}));
+  if (options.baseline) engine.saveState(tmp.paths, { lastBlock: options.baseline });
+  return { tmp, calls, deps };
+}
+
+test("rotateUntilNewBlock: retries until the block changes", () => {
+  const fixture = rotateFixture(["10.0.0.1/32", "10.0.0.1/32", "10.0.0.2/32"], {
+    baseline: "10.0.0.1/32",
+  });
+  try {
+    const result = engine.rotateUntilNewBlock({
+      paths: fixture.tmp.paths,
+      attempts: 8,
+      deps: fixture.deps,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.result, "changed");
+    assert.equal(result.attempts, 2);
+    assert.equal(fixture.calls.register, 2);
+    assert.equal(fixture.calls.start.length, 2);
+    assert.equal(fixture.calls.restart, 1);
+    assert.equal(fixture.calls.sleep[0], 1000);
+    assert.equal(engine.loadState(fixture.tmp.paths).lastBlock, "10.0.0.2/32");
+    assert.equal(
+      fs.readFileSync(fixture.tmp.paths.tunnelFile, "utf8"),
+      fs.readFileSync(path.join(fixture.tmp.paths.currentDir, "wireproxy.conf"), "utf8"),
+    );
+  } finally {
+    fixture.tmp.cleanup();
+  }
+});
+
+test("rotateUntilNewBlock: first run with no state only records a baseline", () => {
+  const fixture = rotateFixture(["10.0.0.1/32"]);
+  try {
+    const result = engine.rotateUntilNewBlock({
+      paths: fixture.tmp.paths,
+      attempts: 8,
+      deps: fixture.deps,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.result, "baseline");
+    assert.equal(fixture.calls.register, 0);
+    assert.equal(engine.loadState(fixture.tmp.paths).lastBlock, "10.0.0.1/32");
+  } finally {
+    fixture.tmp.cleanup();
+  }
+});
+
+test("rotateUntilNewBlock: no baseline and dead tunnel fails honestly", () => {
+  const fixture = rotateFixture([""]);
+  try {
+    const result = engine.rotateUntilNewBlock({
+      paths: fixture.tmp.paths,
+      attempts: 8,
+      deps: fixture.deps,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 1);
+    assert.equal(result.reason, "no-baseline");
+    assert.equal(fixture.calls.register, 0);
+  } finally {
+    fixture.tmp.cleanup();
+  }
+});
+
+test("rotateUntilNewBlock: exhausted attempts restore the rollback snapshot", () => {
+  const fixture = rotateFixture(
+    ["10.0.0.1/32", "10.0.0.1/32", "10.0.0.1/32", "10.0.0.1/32"],
+    { baseline: "10.0.0.1/32" },
+  );
+  try {
+    const result = engine.rotateUntilNewBlock({
+      paths: fixture.tmp.paths,
+      attempts: 3,
+      deps: fixture.deps,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 1);
+    assert.equal(result.reason, "exhausted");
+    assert.equal(result.attempts, 3);
+    assert.equal(fixture.calls.register, 3);
+    assert.ok(fixture.calls.start.some((file) => file === fixture.tmp.paths.tunnelFile));
+    assert.match(fs.readFileSync(fixture.tmp.paths.accountFile, "utf8"), /old/);
+    assert.deepEqual(fixture.calls.sleep.slice(0, 2), [1000, 2000]);
+  } finally {
+    fixture.tmp.cleanup();
+  }
+});
+
+test("rotateUntilNewBlock: 429 retries 30/60/120 then aborts with rollback", () => {
+  const fixture = rotateFixture(["10.0.0.1/32", "10.0.0.1/32"], { baseline: "10.0.0.1/32" });
+  fixture.deps.register = () => {
+    const error = new Error("rate limited");
+    error.code = "RATE_LIMIT";
+    throw error;
+  };
+  try {
+    const result = engine.rotateUntilNewBlock({
+      paths: fixture.tmp.paths,
+      attempts: 3,
+      deps: fixture.deps,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 1);
+    assert.equal(result.reason, "rate-limit");
+    assert.deepEqual(fixture.calls.sleep, [30000, 60000, 120000]);
+    assert.ok(fixture.calls.start.some((file) => file === fixture.tmp.paths.tunnelFile));
+  } finally {
+    fixture.tmp.cleanup();
+  }
+});
+
+test("rotateUntilNewBlock: a held lock returns code 3", () => {
+  const fixture = rotateFixture(["10.0.0.1/32"], { baseline: "10.0.0.1/32" });
+  const lock = engine.acquireLock(fixture.tmp.paths);
+  try {
+    const result = engine.rotateUntilNewBlock({
+      paths: fixture.tmp.paths,
+      attempts: 3,
+      deps: fixture.deps,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 3);
+    assert.equal(result.reason, "locked");
+    assert.equal(fixture.calls.register, 0);
+  } finally {
+    lock.release();
+    fixture.tmp.cleanup();
+  }
+});
+
+test("rotateUntilNewBlock: unstable samples still succeed on majority and report stable=false", () => {
+  const fixture = rotateFixture(["10.0.0.1/32"], { baseline: "10.0.0.1/32" });
+  let call = 0;
+  fixture.deps.sampleBlock = () => {
+    call += 1;
+    if (call === 1) return { ip: "10.0.0.1", block: "10.0.0.1/32", stable: false, samples: [] };
+    return { ip: "10.0.0.2", block: "10.0.0.2/32", stable: false, samples: [] };
+  };
+  try {
+    const result = engine.rotateUntilNewBlock({
+      paths: fixture.tmp.paths,
+      attempts: 3,
+      deps: fixture.deps,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.result, "changed");
+    assert.equal(result.stable, false);
+  } finally {
+    fixture.tmp.cleanup();
+  }
+});
+
 if (failed > 0) {
   console.error(`\n${failed} failed, ${passed} passed`);
   process.exit(1);
