@@ -237,6 +237,34 @@ test("blockKey: /32 IPv4 and /64 IPv6", () => {
   assert.equal(sameBlock("1.2.3.4", "1.2.3.5"), false);
 });
 
+test("log: redacts secrets, mode 600, appends", () => {
+  const tmp = tempPaths();
+  try {
+    const redacted = engine.redact(
+      "private_key = abc\naccess_token: def\nPrivateKey = ghi\nAuthorization: Bearer xyz",
+    );
+    assert.doesNotMatch(redacted, /abc|def|ghi|xyz/);
+    assert.match(redacted, /private_key/);
+    assert.match(redacted, /access_token/);
+    assert.match(redacted, /PrivateKey/);
+
+    engine.log(tmp.paths, "private_key = abc", { now: 0 });
+    const first = fs.readFileSync(tmp.paths.logFile, "utf8");
+    assert.match(first, /private_key=<redacted>/);
+    assert.doesNotMatch(first, /abc/);
+    assert.equal(fs.statSync(tmp.paths.logFile).mode & 0o777, 0o600);
+
+    engine.log(tmp.paths, "second line", { now: 1 });
+    const both = fs.readFileSync(tmp.paths.logFile, "utf8");
+    const lines = both.trimEnd().split("\n");
+    assert.equal(lines.length, 2);
+    assert.equal(lines[0], first.trimEnd());
+    assert.match(lines[1], /second line/);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
 if (failed > 0) {
   console.error(`\n${failed} failed, ${passed} passed`);
   process.exit(1);
