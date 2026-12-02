@@ -85,6 +85,24 @@ jobs:
       - name: warp engine tests
         run: node scripts/test-warp.js
 
+      - name: npm package
+        run: npm pack --dry-run
+
+      - name: readme links
+        run: |
+          set -e
+          grep -oE '\]\([^)]+\)' README.md | sed 's/^](//; s/)$//' | while read -r target; do
+            case "$target" in
+              http*|mailto:*|"#"*) continue ;;
+            esac
+            path="${target%%#*}"
+            [ -z "$path" ] && continue
+            if [ ! -e "$path" ]; then
+              echo "missing link target: $target"
+              exit 1
+            fi
+          done
+
       - name: cli responds
         run: |
           chmod +x bin/opencode-unlimited install.sh
