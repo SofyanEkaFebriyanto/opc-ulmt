@@ -444,6 +444,9 @@ test("rotateUntilNewBlock: retries until the block changes", () => {
       fs.readFileSync(fixture.tmp.paths.tunnelFile, "utf8"),
       fs.readFileSync(path.join(fixture.tmp.paths.currentDir, "wireproxy.conf"), "utf8"),
     );
+    assert.equal(fs.existsSync(fixture.tmp.paths.lockFile), false);
+    assert.equal(fixture.calls.record.length, 1);
+    assert.equal(fixture.calls.record[0].status, 200);
   } finally {
     fixture.tmp.cleanup();
   }
@@ -502,6 +505,8 @@ test("rotateUntilNewBlock: exhausted attempts restore the rollback snapshot", ()
     assert.ok(fixture.calls.start.some((file) => file === fixture.tmp.paths.tunnelFile));
     assert.match(fs.readFileSync(fixture.tmp.paths.accountFile, "utf8"), /old/);
     assert.deepEqual(fixture.calls.sleep.slice(0, 2), [1000, 2000]);
+    assert.equal(fs.existsSync(fixture.tmp.paths.lockFile), false);
+    assert.ok(fixture.calls.stop > 0);
   } finally {
     fixture.tmp.cleanup();
   }
