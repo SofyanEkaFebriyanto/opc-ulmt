@@ -669,13 +669,13 @@ function setServiceEnv(name, value) {
   } catch {}
 }
 
-function restartService() {
+function restartService(quiet = false) {
   const oc = resolveOpenCode();
-  writeInfo("restarting background service");
+  if (!quiet) writeInfo("restarting background service");
   try {
     childProcess.execSync(`"${oc}" service restart`, { stdio: "ignore" });
   } catch {
-    writeWarn("service restart failed");
+    if (!quiet) writeWarn("service restart failed");
   }
 }
 
@@ -1302,7 +1302,7 @@ function cmdWarpRotate(rest) {
     port: WARP_TUNNEL_PORT,
   });
   if (result.ok && result.result === "changed" && !flags.noRestart) {
-    restartService();
+    restartService(flags.json);
   }
   if (flags.json) {
     console.log(JSON.stringify(result));
