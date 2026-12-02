@@ -1,0 +1,58 @@
+{
+  "name": "opc-ulmt",
+  "version": "1.1.0",
+  "description": "See OpenCode's real free-message meter, watch the log for the limit, and rotate your device identity and network exit.",
+  "license": "GPL-3.0-or-later",
+  "author": "Sofyan Eka Febriyanto",
+  "homepage": "https://github.com/SofyanEkaFebriyanto/opc-ulmt#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SofyanEkaFebriyanto/opc-ulmt.git"
+  },
+  "bugs": {
+    "url": "https://github.com/SofyanEkaFebriyanto/opc-ulmt/issues"
+  },
+  "keywords": [
+    "opencode",
+    "free-limit",
+    "rate-limit",
+    "cloudflare-warp",
+    "warp",
+    "wireproxy",
+    "wgcf",
+    "proxy",
+    "cli",
+    "linux",
+    "macos",
+    "windows"
+  ],
+  "bin": {
+    "opc-ulmt": "bin/opencode-unlimited",
+    "opencode-unlimited": "bin/opencode-unlimited"
+  },
+  "files": [
+    "bin/opencode-unlimited",
+    "bin/opencode-unlimited.cmd",
+    "bin/opencode-unlimited.ps1",
+    "lib/",
+    "plugins/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "os": [
+    "linux",
+    "darwin",
+    "win32"
+  ],
+  "scripts": {
+    "test": "node scripts/test-warp.js",
+    "release": "bash scripts/release.sh"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
