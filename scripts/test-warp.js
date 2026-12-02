@@ -590,6 +590,7 @@ test("ensure: healthy tunnel is not started again", () => {
       },
     });
     assert.equal(result.ok, true);
+    assert.equal(result.code, 0);
     assert.equal(result.result, "already-up");
     assert.deepEqual(calls, []);
     assert.equal(engine.loadState(tmp.paths).lastBlock, "1.2.3.4/32");
@@ -614,13 +615,33 @@ test("ensure: dead tunnel starts the last config", () => {
             : { ok: true, ip: "5.6.7.8", block: "5.6.7.8/32" };
         },
         startTunnel: (file) => calls.push(file),
-        stopTunnel: () => {},
+        stopTunnel: () => calls.push("stop"),
         sleep: () => {},
       },
     });
     assert.equal(result.ok, true);
+    assert.equal(result.code, 0);
     assert.equal(result.result, "started");
-    assert.deepEqual(calls, [tmp.paths.tunnelFile]);
+    assert.deepEqual(calls, ["stop", tmp.paths.tunnelFile]);
+
+    const exhausted = [];
+    let sleeps = 0;
+    const failed = engine.ensure({
+      paths: tmp.paths,
+      deps: {
+        tunnelHealth: () => ({ ok: false, error: "down" }),
+        startTunnel: () => exhausted.push("start"),
+        stopTunnel: () => exhausted.push("stop"),
+        sleep: () => {
+          sleeps += 1;
+        },
+      },
+    });
+    assert.deepEqual(exhausted, ["stop", "start", "stop", "start", "stop", "start"]);
+    assert.equal(sleeps, 2);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.code, 1);
+    assert.equal(failed.reason, "unhealthy");
   } finally {
     tmp.cleanup();
   }
@@ -712,6 +733,63 @@ test("collectDoctor: active warp-rotator is an error for the wgcf backend", () =
         (check) => check.name === "legacy-service" && !check.ok && check.severity === "error",
       ),
     );
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("portOwner: distinguishes free, owned, and unavailable probes", () => {
+  if (process.platform !== "linux") return;
+  const tmp = tempPaths();
+  try {
+    const free = engine.portOwner(51888, {
+      run: () => ({
+        status: 0,
+        stdout: "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n",
+        stderr: "",
+        error: "",
+      }),
+    });
+    assert.equal(free.listening, false);
+    assert.equal(free.source, "ss");
+
+    const owned = engine.portOwner(51888, {
+      run: () => ({
+        status: 0,
+        stdout:
+          'LISTEN 0 4096 127.0.0.1:51888 0.0.0.0:* users:(("wireproxy",pid=4242,fd=3))\n',
+        stderr: "",
+        error: "",
+      }),
+    });
+    assert.equal(owned.listening, true);
+    assert.equal(owned.pid, 4242);
+
+    const unavailable = engine.portOwner(51888, {
+      run: () => ({ status: null, stdout: "", stderr: "", error: "spawnSync ss ENOENT" }),
+    });
+    assert.equal(unavailable.listening, false);
+    assert.equal(unavailable.source, "unavailable");
+
+    engine.saveState(tmp.paths, { backend: "wgcf" });
+    const report = engine.collectDoctor({
+      paths: tmp.paths,
+      binaries: { wgcf: "/x/wgcf", wireproxy: "/x/wireproxy", warpCli: "" },
+      deps: {
+        run: () => ({ status: 1, stdout: "", stderr: "", error: "" }),
+        portOwner: () => ({
+          listening: false,
+          pids: [],
+          pid: 0,
+          source: "unavailable",
+          error: "ss missing",
+        }),
+      },
+    });
+    assert.equal(report.ok, true);
+    const portCheck = report.checks.find((check) => check.name === "port");
+    assert.equal(portCheck.severity, "warn");
+    assert.match(portCheck.detail, /unavailable/);
   } finally {
     tmp.cleanup();
   }

@@ -2165,7 +2165,7 @@ Tambahkan ke blok export:
 node scripts/test-warp.js
 ```
 
-Expected: `37 passed`.
+Expected: `38 passed`.
 
 - [ ] **Step 6: Commit**
 
@@ -2974,7 +2974,7 @@ node scripts/test-warp.js
 node --check bin/opencode-unlimited
 ```
 
-Expected: `40 passed`; syntax CLI valid.
+Expected: `41 passed`; syntax CLI valid.
 
 - [ ] **Step 7: Commit**
 
@@ -3139,7 +3139,7 @@ node --check lib/watcher.js
 node scripts/test-warp.js
 ```
 
-Expected: syntax valid; `41 passed`.
+Expected: syntax valid; `42 passed`.
 
 - [ ] **Step 8: Commit**
 
@@ -3257,7 +3257,7 @@ node scripts/test-warp.js
 git diff --check
 ```
 
-Expected: tidak ada error sintaks; `41 passed`; tidak ada whitespace error.
+Expected: tidak ada error sintaks; `42 passed`; tidak ada whitespace error.
 
 - [ ] **Step 6: Commit**
 
