@@ -341,7 +341,16 @@ ok "OpenCode-Unlimited installed"
 
 warp_failed=0
 watch_failed=0
-if [ "$NO_WARP" -eq 0 ]; then
+legacy_warp=0
+if [ "$NO_WARP" -eq 0 ] && command -v systemctl >/dev/null 2>&1 \
+  && systemctl is-active --quiet warp-rotator 2>/dev/null; then
+  legacy_warp=1
+  warn "legacy warp-rotator is active; leaving the current route untouched"
+  info "migrate first:  sudo systemctl disable --now warp-rotator"
+  info "then:           opencode-unlimited warp migrate"
+  info "and:            opencode-unlimited watch start"
+fi
+if [ "$NO_WARP" -eq 0 ] && [ "$legacy_warp" -eq 0 ]; then
   run_cli warp backend auto >/dev/null 2>&1 || true
   if run_cli warp on; then
     ok "WARP tunnel is on"
@@ -358,11 +367,18 @@ if [ "$NO_WARP" -eq 0 ]; then
       watch_failed=1
     fi
   fi
+elif [ "$NO_WARP" -eq 0 ]; then
+  info "WARP and watcher left alone until the legacy rotator is migrated"
 else
   info "WARP and watcher skipped (--no-warp)"
 fi
 
 printf '\n'
+if [ "$legacy_warp" -eq 1 ]; then
+  info "OpenCode-Unlimited is installed; the current WARP route is still in use"
+  ok "setup complete"
+  exit 0
+fi
 if [ "$warp_failed" -eq 0 ] && [ "$watch_failed" -eq 0 ]; then
   run_cli warp status || true
   run_cli watch status || true
