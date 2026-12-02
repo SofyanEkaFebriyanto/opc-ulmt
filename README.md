@@ -1,7 +1,6 @@
 # OpenCode-Unlimited
 
-## Repository is no longer maintained
-# Use [LarpCode](https://github.com/Tazmyan/LarpCode) instead
+Maintained fork of [Tazmyan/OpenCode-Unlimited](https://github.com/Tazmyan/OpenCode-Unlimited), with the WARP rotation engine and a one-command setup for each platform.
 
 Fixes OpenCode's daily free-message limit from the command line: shows the real meter, watches the log for the exact moment a limit lands, clears the stale limit banner, rotates a local device id, and moves you onto a fresh network exit when you ask it to. Works natively on macOS, Linux, and Windows 10/11.
 
@@ -22,24 +21,49 @@ opencode-unlimited reset "/path/to/project"
 
 ## Install
 
-### macOS / Linux
+The setup scripts are the full bootstrap: Node.js 22.5+ if it is missing, the CLI on PATH, the low-level install, then WARP and the free-limit watcher. If WARP cannot connect, the install itself stays complete, the command exits 1, and it prints the retry path.
+
+### Linux
 
 ```bash
-git clone https://github.com/Tazmyan/OpenCode-Unlimited.git
-cd OpenCode-Unlimited
-chmod +x install.sh
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/SofyanEkaFebriyanto/opc-ulmt/main/setup-linux.sh | bash
 ```
+
+Linux additionally installs `wgcf` and `wireproxy` user-locally with checksum verification, or reuses `~/.9router-warp/bin` when it is already there.
+
+### macOS
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SofyanEkaFebriyanto/opc-ulmt/main/setup-macos.sh | bash
+```
+
+macOS installs Cloudflare WARP with the Homebrew cask when `warp-cli` is absent.
 
 ### Windows
 
 ```powershell
-git clone https://github.com/Tazmyan/OpenCode-Unlimited.git
-cd OpenCode-Unlimited
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+irm https://raw.githubusercontent.com/SofyanEkaFebriyanto/opc-ulmt/main/setup-windows.ps1 | iex
+```
+
+Windows installs Cloudflare WARP with `winget` when `warp-cli.exe` is absent.
+
+### From a checkout
+
+```bash
+git clone https://github.com/SofyanEkaFebriyanto/opc-ulmt.git
+cd opc-ulmt
+./setup-linux.sh        # or ./setup-macos.sh
+```
+
+```powershell
+git clone https://github.com/SofyanEkaFebriyanto/opc-ulmt.git
+cd opc-ulmt
+powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1
 ```
 
 Open a new terminal afterwards so `opencode-unlimited` is on PATH.
+
+Setup flags: `--ref`/`-Ref` pins a tag, `--archive`/`-Archive` takes a local `.tar.gz`/`.zip` or URL, `--no-warp`/`-NoWarp` installs only the CLI, and `--no-path`/`-NoPath` leaves shell profiles and user PATH alone. The app is installed under `~/.local/share/opencode-unlimited/app` on Linux/macOS and `%LOCALAPPDATA%\opencode-unlimited\app` on Windows; Node goes next to it.
 
 - No admin rights.
 - No registry writes.
@@ -47,6 +71,18 @@ Open a new terminal afterwards so `opencode-unlimited` is on PATH.
 - The plugin is only installed by `opencode-unlimited on`, and `off` takes it back out.
 
 Needs Node.js 22.5 or newer, only because the session tools use Node's built-in SQLite reader.
+
+### Low-level install
+
+If you already manage Node and just want the files:
+
+```bash
+./install.sh
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
 
 ---
 
@@ -225,8 +261,9 @@ The `wgcf` backend registers a fresh WARP account for every attempt and swaps a 
 
 Requirements:
 
-- Linux, with `wgcf` and `wireproxy` in `PATH`, `~/.local/share/opencode-unlimited/warp/bin`, or `~/.9router-warp/bin`.
+- Linux, with `wgcf` and `wireproxy` in `PATH`, `~/.local/share/opencode-unlimited/warp/bin`, or `~/.9router-warp/bin`. `setup-linux.sh` installs both.
 - `sudo` for `warp migrate` only, to disable the old `warp-rotator` service.
+- macOS and Windows use the Cloudflare WARP client; `setup-macos.sh` and `setup-windows.ps1` install it if needed.
 
 ```bash
 opencode-unlimited warp migrate --dry-run

@@ -9,7 +9,7 @@ $zip = Join-Path $outDir "OpenCode-Unlimited-$version.zip"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 
-foreach ($item in @("bin", "lib", "plugins", "install.ps1", "install.sh", "README.md")) {
+foreach ($item in @("bin", "lib", "plugins", "install.ps1", "install.sh", "setup-linux.sh", "setup-macos.sh", "setup-windows.ps1", "README.md")) {
     Copy-Item (Join-Path $root $item) (Join-Path $stage $item) -Recurse -Force
 }
 
@@ -26,14 +26,14 @@ Write-Host "sha256   : $hash"
 $manifest = [ordered]@{
     version     = $version
     description = "Gets you past OpenCode's free message limit, and tells you when it's back."
-    homepage    = "https://github.com/Tazmyan/OpenCode-Unlimited"
-    url         = "https://github.com/Tazmyan/OpenCode-Unlimited/releases/download/v$version/OpenCode-Unlimited-$version.zip"
+    homepage    = "https://github.com/SofyanEkaFebriyanto/opc-ulmt"
+    url         = "https://github.com/SofyanEkaFebriyanto/opc-ulmt/releases/download/v$version/OpenCode-Unlimited-$version.zip"
     hash        = $hash
     bin         = ,@("opencode-unlimited.cmd", "opencode-unlimited")
     depends     = "nodejs"
     checkver    = "github"
     autoupdate  = @{
-        url = "https://github.com/Tazmyan/OpenCode-Unlimited/releases/download/v`$version/OpenCode-Unlimited-`$version.zip"
+        url = "https://github.com/SofyanEkaFebriyanto/opc-ulmt/releases/download/v`$version/OpenCode-Unlimited-`$version.zip"
     }
 }
 

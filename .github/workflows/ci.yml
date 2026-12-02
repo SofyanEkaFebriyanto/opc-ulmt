@@ -21,7 +21,7 @@ jobs:
         shell: pwsh
         run: |
           $failed = 0
-          foreach ($file in @("bin/opencode-unlimited.ps1", "install.ps1")) {
+          foreach ($file in @("bin/opencode-unlimited.ps1", "install.ps1", "setup-windows.ps1")) {
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$null, [ref]$errors)
             if ($errors.Count -gt 0) {
@@ -73,6 +73,14 @@ jobs:
         run: |
           bash -n install.sh
           bash -n scripts/release.sh
+          bash -n setup-linux.sh
+          bash -n setup-macos.sh
+
+      - name: setup help
+        run: |
+          chmod +x setup-linux.sh setup-macos.sh
+          ./setup-linux.sh --help >/dev/null
+          ./setup-macos.sh --help >/dev/null
 
       - name: warp engine tests
         run: node scripts/test-warp.js

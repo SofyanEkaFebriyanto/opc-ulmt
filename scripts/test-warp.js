@@ -8,6 +8,7 @@ const path = require("node:path");
 
 const engine = require("../lib/warp-engine");
 const watcher = require("../lib/watcher");
+const autostart = require("../lib/autostart");
 
 let passed = 0;
 let failed = 0;
@@ -1257,6 +1258,97 @@ test("watcher: parseRotation reads the last JSON line", () => {
     attempts: 2,
   });
   assert.equal(watcher.parseRotation("no json"), null);
+});
+
+test("autostart: linux cron lines use absolute paths and stable markers", () => {
+  const warp = autostart.cronLine("warp", { node: "/opt/node/bin/node", cli: "/opt/app/bin/opencode-unlimited" });
+  assert.match(warp, /^@reboot '\/opt\/node\/bin\/node' '\/opt\/app\/bin\/opencode-unlimited' warp ensure/);
+  assert.ok(warp.includes(" warp ensure"));
+
+  const watch = autostart.cronLine("watch", { node: "/opt/node/bin/node", cli: "/opt/app/bin/opencode-unlimited" });
+  assert.match(watch, /^@reboot '\/opt\/node\/bin\/node' '\/opt\/app\/bin\/opencode-unlimited' watch start/);
+  assert.ok(watch.endsWith(autostart.cronMarker("watch")));
+});
+
+test("autostart: shell quoting survives apostrophes", () => {
+  assert.equal(autostart.shellQuote("/tmp/it's here"), "'/tmp/it'\\''s here'");
+});
+
+test("autostart: macOS warp agent is a launchd plist with retry-on-failure", () => {
+  const plist = autostart.launchAgentPlist("warp", {
+    node: "/opt/node/bin/node",
+    cli: "/opt/app/bin/opencode-unlimited",
+    logDir: "/Users/me/.config/opencode",
+  });
+  assert.match(plist, /<string>com\.opencode-unlimited\.warp<\/string>/);
+  assert.match(plist, /<key>ProgramArguments<\/key>/);
+  assert.match(plist, /<string>\/opt\/node\/bin\/node<\/string>/);
+  assert.match(plist, /<string>warp<\/string>\n    <string>ensure<\/string>/);
+  assert.match(plist, /<key>KeepAlive<\/key>\n  <dict>\n    <key>SuccessfulExit<\/key>\n    <false\/>\n  <\/dict>/);
+  assert.match(plist, /unlimited-warp-autostart\.log/);
+});
+
+test("autostart: macOS watcher agent runs the watcher directly and stays alive", () => {
+  const plist = autostart.launchAgentPlist("watch", {
+    node: "/opt/node/bin/node",
+    cli: "/opt/app/bin/opencode-unlimited",
+    watcher: "/opt/app/lib/watcher.js",
+    logDir: "/Users/me/.config/opencode",
+  });
+  assert.match(plist, /<string>com\.opencode-unlimited\.watch<\/string>/);
+  assert.match(plist, /<string>\/opt\/app\/lib\/watcher\.js<\/string>/);
+  assert.match(plist, /<key>KeepAlive<\/key>\n  <true\/>/);
+});
+
+test("autostart: plist escapes XML metacharacters in paths", () => {
+  const plist = autostart.launchAgentPlist("warp", {
+    node: "/opt/a&b/node",
+    cli: "/opt/c<d>/opencode-unlimited",
+    logDir: "/tmp/log&dir",
+  });
+  assert.match(plist, /\/opt\/a&amp;b\/node/);
+  assert.match(plist, /\/opt\/c&lt;d&gt;\/opencode-unlimited/);
+  assert.match(plist, /\/tmp\/log&amp;dir/);
+});
+
+test("autostart: Windows warp task uses logon trigger and a finite limit", () => {
+  const xml = autostart.scheduledTaskXml("warp", {
+    node: "C:\\Program Files\\nodejs\\node.exe",
+    cli: "C:\\Users\\me\\opc-ulmt\\bin\\opencode-unlimited",
+    userId: "DOMAIN\\me",
+  });
+  assert.match(xml, /<LogonTrigger>/);
+  assert.match(xml, /<UserId>DOMAIN\\me<\/UserId>/);
+  assert.match(xml, /<Command>C:\\Program Files\\nodejs\\node\.exe<\/Command>/);
+  assert.match(xml, /<Arguments>&quot;C:\\Users\\me\\opc-ulmt\\bin\\opencode-unlimited&quot; warp ensure<\/Arguments>/);
+  assert.match(xml, /<ExecutionTimeLimit>PT1H<\/ExecutionTimeLimit>/);
+  assert.match(xml, /<RunOnlyIfNetworkAvailable>true<\/RunOnlyIfNetworkAvailable>/);
+});
+
+test("autostart: Windows watcher task runs forever and restarts on failure", () => {
+  const xml = autostart.scheduledTaskXml("watch", {
+    node: "C:\\nodejs\\node.exe",
+    cli: "C:\\app\\bin\\opencode-unlimited",
+    watcher: "C:\\app\\lib\\watcher.js",
+  });
+  assert.match(xml, /<Command>C:\\nodejs\\node\.exe<\/Command>/);
+  assert.match(xml, /<Arguments>&quot;C:\\app\\lib\\watcher\.js&quot;<\/Arguments>/);
+  assert.match(xml, /<ExecutionTimeLimit>PT0S<\/ExecutionTimeLimit>/);
+  assert.match(xml, /<RestartOnFailure>/);
+});
+
+test("autostart: scheduled task XML is encoded as UTF-16LE with BOM", () => {
+  const xml = '<Task version="1.2"></Task>';
+  const buf = autostart.encodeScheduledTaskXml(xml);
+  assert.equal(buf[0], 0xff);
+  assert.equal(buf[1], 0xfe);
+  assert.equal(buf.slice(2).toString("utf16le"), xml);
+});
+
+test("autostart: unknown kinds are rejected", () => {
+  assert.throws(() => autostart.cronLine("nope", { cli: "/x" }), /unknown autostart kind/);
+  assert.throws(() => autostart.launchAgentPlist("nope", {}), /unknown autostart kind/);
+  assert.throws(() => autostart.scheduledTaskXml("nope", {}), /unknown autostart kind/);
 });
 
 if (failed > 0) {

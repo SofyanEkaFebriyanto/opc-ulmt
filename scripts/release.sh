@@ -13,7 +13,7 @@ TAR="$OUT_DIR/OpenCode-Unlimited-$VERSION.tar.gz"
 rm -rf "$STAGE" "$ZIP" "$TAR"
 mkdir -p "$STAGE"
 
-for item in bin lib plugins install.ps1 install.sh README.md; do
+for item in bin lib plugins install.ps1 install.sh setup-linux.sh setup-macos.sh setup-windows.ps1 README.md; do
   cp -r "$ROOT/$item" "$STAGE/"
 done
 

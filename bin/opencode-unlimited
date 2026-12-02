@@ -48,6 +48,7 @@ if (!fs.existsSync(path.join(rootDir, "lib", "proxy-bridge.js"))) {
 const bridgeJs = path.join(rootDir, "lib", "proxy-bridge.js");
 const bundledPlugin = path.join(rootDir, "plugins", "unlimited-shield.js");
 const warpEngine = require(path.join(rootDir, "lib", "warp-engine.js"));
+const autostart = require(path.join(rootDir, "lib", "autostart.js"));
 
 let QUIET_OUTPUT = false;
 
@@ -817,8 +818,11 @@ function getWarpCli() {
     "/usr/local/bin/warp-cli",
     "/opt/homebrew/bin/warp-cli",
     "C:\\Program Files\\Cloudflare\\Cloudflare WARP\\warp-cli.exe",
-    "C:\\Program Files (x86)\\Cloudflare\\Cloudflare WARP\\warp-cli.exe"
-  ];
+    "C:\\Program Files (x86)\\Cloudflare\\Cloudflare WARP\\warp-cli.exe",
+    process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, "Programs", "Cloudflare", "Cloudflare WARP", "warp-cli.exe")
+      : ""
+  ].filter(Boolean);
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
   }
@@ -1154,26 +1158,149 @@ function spinWait(ms) {
   while (Date.now() < end) {}
 }
 
+function runQuiet(command, args) {
+  return childProcess.spawnSync(command, args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 30000,
+  });
+}
+
+function autostartOptions() {
+  let userName = process.env.USERNAME || "";
+  if (!userName) {
+    try {
+      userName = os.userInfo().username;
+    } catch {}
+  }
+  const domain = process.env.USERDOMAIN || "";
+  return {
+    node: process.execPath,
+    cli: path.join(rootDir, "bin", "opencode-unlimited"),
+    watcher: path.join(rootDir, "lib", "watcher.js"),
+    home: userHome,
+    logDir: configDir,
+    userId: domain && userName ? `${domain}\\${userName}` : userName,
+  };
+}
+
+function launchAgentDomain() {
+  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+  return `gui/${uid}`;
+}
+
+function installLaunchAgent(kind) {
+  const options = autostartOptions();
+  const file = autostart.launchAgentPath(kind, options);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, autostart.launchAgentPlist(kind, options), { mode: 0o600 });
+  fs.chmodSync(file, 0o600);
+  const domain = launchAgentDomain();
+  runQuiet("launchctl", ["bootout", domain, file]);
+  const loaded = runQuiet("launchctl", ["bootstrap", domain, file]);
+  if (loaded.status !== 0) {
+    writeWarn(`launchctl bootstrap failed: ${(loaded.stderr || loaded.error || "").toString().trim()}`);
+    return false;
+  }
+  runQuiet("launchctl", ["enable", `${domain}/${autostart.label(kind)}`]);
+  return true;
+}
+
+function removeLaunchAgent(kind) {
+  const options = autostartOptions();
+  const file = autostart.launchAgentPath(kind, options);
+  const domain = launchAgentDomain();
+  runQuiet("launchctl", ["bootout", domain, file]);
+  runQuiet("launchctl", ["disable", `${domain}/${autostart.label(kind)}`]);
+  try {
+    fs.unlinkSync(file);
+  } catch {}
+  return true;
+}
+
+function launchAgentState(kind) {
+  const domain = launchAgentDomain();
+  const res = runQuiet("launchctl", ["print", `${domain}/${autostart.label(kind)}`]);
+  if (res.status === 0) return "installed";
+  const file = autostart.launchAgentPath(kind, autostartOptions());
+  return fs.existsSync(file) ? "absent (plist present)" : "absent";
+}
+
+function scheduledTaskFile(kind) {
+  return path.join(os.tmpdir(), `opencode-unlimited-${kind}-task.xml`);
+}
+
+function installScheduledTask(kind, startNow = false) {
+  const options = autostartOptions();
+  const name = autostart.taskName(kind);
+  const file = scheduledTaskFile(kind);
+  fs.writeFileSync(file, autostart.encodeScheduledTaskXml(autostart.scheduledTaskXml(kind, options)));
+  const created = runQuiet("schtasks.exe", ["/Create", "/TN", name, "/XML", file, "/F"]);
+  try {
+    fs.unlinkSync(file);
+  } catch {}
+  if (created.status !== 0) {
+    writeWarn(`schtasks create failed: ${(created.stderr || created.error || "").toString().trim()}`);
+    return false;
+  }
+  if (startNow) {
+    const started = runQuiet("schtasks.exe", ["/Run", "/TN", name]);
+    if (started.status !== 0) {
+      writeWarn(`schtasks run failed: ${(started.stderr || started.error || "").toString().trim()}`);
+      return false;
+    }
+  }
+  return true;
+}
+
+function removeScheduledTask(kind) {
+  runQuiet("schtasks.exe", ["/Delete", "/TN", autostart.taskName(kind), "/F"]);
+  return true;
+}
+
+function scheduledTaskState(kind) {
+  const res = runQuiet("schtasks.exe", ["/Query", "/TN", autostart.taskName(kind)]);
+  return res.status === 0 ? "installed" : "absent";
+}
+
 function installWarpAutostart() {
-  if (process.platform !== "linux") {
-    writeInfo("autostart via cron is linux-only, skipped");
+  if (process.platform === "linux") {
+    const line = autostart.cronLine("warp", autostartOptions());
+    if (updateCrontab(autostart.cronMarker("warp"), line)) {
+      writeOk("autostart installed: warp ensure at boot (crontab)");
+    }
     return;
   }
-  const cli = path.join(rootDir, "bin", "opencode-unlimited");
-  if (
-    updateCrontab(
-      " warp ensure",
-      `@reboot /usr/bin/env node "${cli}" warp ensure >/dev/null 2>&1`,
-    )
-  ) {
-    writeOk("autostart installed: warp ensure on boot");
+  if (process.platform === "darwin") {
+    if (installLaunchAgent("warp")) {
+      writeOk("autostart installed: warp ensure at login (launchd)");
+    }
+    return;
   }
+  if (process.platform === "win32") {
+    if (installScheduledTask("warp")) {
+      writeOk("autostart installed: warp ensure at logon (Task Scheduler)");
+    }
+    return;
+  }
+  writeInfo(`autostart is not supported on ${process.platform}`);
 }
 
 function removeWarpAutostart() {
-  if (process.platform !== "linux") return;
-  if (updateCrontab(" warp ensure", "")) {
-    writeInfo("autostart removed: warp ensure no longer runs on boot");
+  if (process.platform === "linux") {
+    if (updateCrontab(autostart.cronMarker("warp"), "")) {
+      writeInfo("autostart removed: warp ensure no longer runs at boot");
+    }
+    return;
+  }
+  if (process.platform === "darwin") {
+    removeLaunchAgent("warp");
+    writeInfo("autostart removed: warp ensure no longer runs at login");
+    return;
+  }
+  if (process.platform === "win32") {
+    removeScheduledTask("warp");
+    writeInfo("autostart removed: warp ensure no longer runs at logon");
   }
 }
 
@@ -1204,6 +1331,15 @@ function waitForWarpConnect(warp, timeoutMs) {
   return false;
 }
 
+function tryRegisterWarp(warp) {
+  const status = runQuiet(warp, ["status"]);
+  const text = `${status.stdout || ""}\n${status.stderr || ""}`;
+  if (/registration missing|not registered|unable to connect|registration required/i.test(text)) {
+    writeInfo("registering the WARP client");
+    runQuiet(warp, ["registration", "new"]);
+  }
+}
+
 function cmdWarpOn() {
   const paths = getWarpPaths();
   const backend = warpEngine.resolveBackend({ paths });
@@ -1214,6 +1350,7 @@ function cmdWarpOn() {
       process.exitCode = 2;
       return;
     }
+    tryRegisterWarp(warp);
     try {
       childProcess.execSync(`"${warp}" mode warp`, { stdio: "ignore" });
     } catch {}
@@ -1235,6 +1372,7 @@ function cmdWarpOn() {
         saveConfig(cfg);
         applyProxy(cfg);
         restartService();
+        removeWarpAutostart();
         process.exitCode = 1;
         return;
       }
@@ -1250,6 +1388,7 @@ function cmdWarpOn() {
         saveConfig(cfg);
         applyProxy(cfg);
         restartService();
+        removeWarpAutostart();
         process.exitCode = 1;
         return;
       }
@@ -1408,6 +1547,33 @@ function cmdWarpRotate(rest) {
 
 function cmdWarpEnsure() {
   const paths = getWarpPaths();
+  const backend = warpEngine.resolveBackend({ paths });
+  if (backend === "cli") {
+    const warp = getWarpCli();
+    if (!warp) {
+      writeBad("warp-cli not found, install Cloudflare WARP or set warp backend auto");
+      process.exitCode = 2;
+      return;
+    }
+    if (!warpConnected() && !waitForWarpConnect(warp, 15000)) {
+      writeBad("warp-cli is installed but not connected");
+      writeInfo("open Cloudflare WARP once, accept the terms, then retry");
+      process.exitCode = 1;
+      return;
+    }
+    const cfg = getConfig();
+    if (!cfg.proxy) {
+      cfg.ipMode = "warp";
+      saveConfig(cfg);
+    }
+    if (!applyProxy(cfg)) {
+      process.exitCode = 1;
+      return;
+    }
+    writeOk(`warp ensure: cli connected${cfg.proxy ? ` via ${cfg.proxy}` : " (system mode)"}`);
+    return;
+  }
+
   const result = warpEngine.ensure({ paths, port: WARP_TUNNEL_PORT });
   if (!result.ok) {
     writeBad(`warp ensure failed: ${result.error || result.reason}`);
@@ -1732,29 +1898,69 @@ function stopWatcher() {
   return true;
 }
 
-function getWatchAutostartState() {
-  if (process.platform !== "linux") return "not supported (linux only)";
-  const cron = readCrontab();
-  if (cron === null) return "unknown (crontab unreadable)";
-  return cron.includes(WATCH_CRON_MARKER) ? "installed" : "absent";
+function waitForWatchPid(timeoutMs) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const pid = getWatchPid();
+    if (pid > 0 && isProcessRunning(pid)) return pid;
+    spinWait(100);
+  }
+  return 0;
 }
 
-function installWatchAutostart() {
-  if (process.platform !== "linux") {
-    writeInfo("autostart via cron is linux-only, skipped");
-    return;
+function getWatchAutostartState() {
+  if (process.platform === "linux") {
+    const cron = readCrontab();
+    if (cron === null) return "unknown (crontab unreadable)";
+    return cron.includes(WATCH_CRON_MARKER) ? "installed" : "absent";
   }
-  const cli = path.join(rootDir, "bin", "opencode-unlimited");
-  const cronLine = `@reboot /usr/bin/env node "${cli}" watch start >/dev/null 2>&1 ${WATCH_CRON_MARKER}`;
-  if (updateCrontab(WATCH_CRON_MARKER, cronLine)) {
-    writeOk("autostart installed: watcher restarts on boot (crontab @reboot)");
+  if (process.platform === "darwin") return launchAgentState("watch");
+  if (process.platform === "win32") return scheduledTaskState("watch");
+  return "not supported";
+}
+
+function installWatchAutostart(startNow = false) {
+  if (process.platform === "linux") {
+    const line = autostart.cronLine("watch", autostartOptions());
+    if (updateCrontab(autostart.cronMarker("watch"), line)) {
+      writeOk("autostart installed: watcher restarts at boot (crontab)");
+      return true;
+    }
+    return false;
   }
+  if (process.platform === "darwin") {
+    if (installLaunchAgent("watch")) {
+      writeOk("autostart installed: watcher runs at login and restarts (launchd)");
+      return true;
+    }
+    return false;
+  }
+  if (process.platform === "win32") {
+    if (installScheduledTask("watch", startNow)) {
+      writeOk("autostart installed: watcher starts at logon (Task Scheduler)");
+      return true;
+    }
+    return false;
+  }
+  writeInfo(`autostart is not supported on ${process.platform}`);
+  return false;
 }
 
 function removeWatchAutostart() {
-  if (process.platform !== "linux") return;
-  if (updateCrontab(WATCH_CRON_MARKER, "")) {
-    writeOk("autostart removed: watcher no longer starts on boot");
+  if (process.platform === "linux") {
+    if (updateCrontab(autostart.cronMarker("watch"), "")) {
+      writeOk("autostart removed: watcher no longer starts at boot");
+    }
+    return;
+  }
+  if (process.platform === "darwin") {
+    removeLaunchAgent("watch");
+    writeInfo("autostart removed: watcher no longer starts at login");
+    return;
+  }
+  if (process.platform === "win32") {
+    removeScheduledTask("watch");
+    writeInfo("autostart removed: watcher no longer starts at logon");
   }
 }
 
@@ -1762,22 +1968,43 @@ function cmdWatch(rest) {
   const sub = rest.length >= 1 ? rest[0].toLowerCase() : "status";
   switch (sub) {
     case "start":
-    case "on":
-      if (!startWatcher()) {
+    case "on": {
+      const running = getWatchPid();
+      if (running > 0 && isProcessRunning(running)) {
+        writeInfo(`watcher already running (pid ${running})`);
+        installWatchAutostart(false);
+        break;
+      }
+      let started = false;
+      if (process.platform === "darwin" || process.platform === "win32") {
+        const installed = installWatchAutostart(true);
+        if (installed && waitForWatchPid(5000) > 0) {
+          started = true;
+        }
+      }
+      if (!started && !startWatcher()) {
         writeBad("watch start failed, nothing was started");
         process.exitCode = 1;
         return;
       }
-      installWatchAutostart();
+      if (process.platform === "linux") {
+        installWatchAutostart(false);
+      } else if (process.platform !== "darwin" && process.platform !== "win32") {
+        writeInfo(`autostart is not supported on ${process.platform}`);
+      }
       break;
+    }
     case "stop":
     case "off":
+      if (process.platform === "darwin" || process.platform === "win32") {
+        removeWatchAutostart();
+      }
       if (!stopWatcher()) {
         writeBad("watch stop failed, the watcher pid was left in place");
         process.exitCode = 1;
         return;
       }
-      removeWatchAutostart();
+      if (process.platform === "linux") removeWatchAutostart();
       break;
     case "status":
     default: {
