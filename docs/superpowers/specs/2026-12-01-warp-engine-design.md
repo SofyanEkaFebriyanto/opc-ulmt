@@ -149,9 +149,11 @@ Tidak disentuh:
 ### 6.1 Baseline
 
 1. Tulis lock `unlimited-warp.lock` (PID + timestamp). Lock lebih dari 15 menit dianggap basi dan boleh diambil alih. Lock yang masih dipegang proses hidup menghasilkan exit 3. Lock dilepas di blok `finally` saat proses keluar.
-2. Baca `lastBlock` dari state sebagai baseline. Baseline sengaja tidak diambil dari sampel tunnel yang sedang hidup, supaya rotasi tidak pernah mengklaim blok "baru" hanya karena sampel sesaat berbeda dari state.
-3. Bila `lastBlock` kosong, ambil `sampleBlock(cfg.proxy)`; bila tunnel sehat dan blok terbaca, simpan sebagai baseline dan laporkan `baseline`, bukan `changed`; exit 0.
-4. Bila `lastBlock` kosong dan tunnel mati atau sampel gagal, keluar dengan `no-baseline` exit 1; jangan register akun baru tanpa titik pembanding.
+2. Baca `lastBlock` dari state sebagai baseline cadangan. Bila tunnel hidup dan `sampleBlock` berhasil, blok mayoritas tunnel yang sedang hidup dipakai sebagai baseline, karena blok itulah yang benar-benar sedang dipakai kuota; state bisa basi setelah rollback atau reconnect di luar engine. State hanya dipakai bila tunnel tidak terbaca.
+3. Bila state tidak punya `lastBlock` (run pertama), ambil `sampleBlock(cfg.proxy)`; bila tunnel sehat dan blok terbaca, simpan sebagai baseline dan laporkan `baseline`, bukan `changed`; exit 0.
+4. Bila tidak ada baseline dari state maupun tunnel, keluar dengan `no-baseline` exit 1; jangan register akun baru tanpa titik pembanding.
+
+> Amendment 2026-12-02 (acceptance): WARP reconnect setelah rollback bisa mendarat di blok berbeda dari `lastBlock`. Karena itu baseline memakai blok live bila terbaca, dan setiap rollback yang sukses me-resample tunnel yang dipulihkan lalu memperbarui `lastBlock`/`lastIp` (tetap dengan `lastResult: "failed"`). Tanpa ini, rotasi berikutnya bisa mengklaim `changed` terhadap state basi padahal blok live tidak berubah.
 
 ### 6.2 Loop
 
@@ -185,9 +187,10 @@ Batas total wall time: 10 menit. Bila terlampaui, hentikan loop dan perlakukan s
 
 1. Restore `rollback/` menjadi `current/`.
 2. Stop tunnel yang masih hidup (termasuk kandidat yang gagal), lalu start tunnel dari config rollback dan verifikasi healthy. Bila gagal, ulangi start maksimal 3 kali; bila tetap gagal, cetak error yang jelas bahwa egress sedang mati dan state tidak dihapus.
-3. Jangan mengubah environment service atau bridge.
-4. Cetak pesan jujur: `blok tidak berubah setelah N percobaan`; exit 1.
-5. Watcher memberi cooldown 5 menit.
+3. Setelah restore sukses, sample blok tunnel yang dipulihkan sekali dan simpan sebagai `lastBlock`/`lastIp`; `lastResult` tetap `failed` dan `lastError` tetap berisi alasan abort.
+4. Jangan mengubah environment service atau bridge.
+5. Cetak pesan jujur: `blok tidak berubah setelah N percobaan`; exit 1.
+6. Watcher memberi cooldown 5 menit.
 
 Rollback yang sama dijalankan untuk abort 429 di tengah loop (Bagian 6.2 langkah 2) dan untuk kegagalan lock/internal lainnya setelah tunnel lama berhenti.
 

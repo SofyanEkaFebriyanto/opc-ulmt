@@ -514,6 +514,47 @@ test("rotateUntilNewBlock: clears a stale candidate account before registering",
   }
 });
 
+test("rotateUntilNewBlock: the live block wins over a stale state baseline", () => {
+  const fixture = rotateFixture(["10.0.0.9/32", "10.0.0.9/32"], {
+    baseline: "10.0.0.1/32",
+  });
+  try {
+    const result = engine.rotateUntilNewBlock({
+      paths: fixture.tmp.paths,
+      attempts: 1,
+      deps: fixture.deps,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, "exhausted");
+    assert.equal(result.before.block, "10.0.0.9/32");
+    assert.equal(engine.loadState(fixture.tmp.paths).lastResult, "failed");
+  } finally {
+    fixture.tmp.cleanup();
+  }
+});
+
+test("rotateUntilNewBlock: a rollback records the block the restored tunnel serves", () => {
+  const fixture = rotateFixture(
+    ["10.0.0.1/32", "10.0.0.1/32", "10.0.0.3/32"],
+    { baseline: "10.0.0.1/32" },
+  );
+  try {
+    const result = engine.rotateUntilNewBlock({
+      paths: fixture.tmp.paths,
+      attempts: 1,
+      deps: fixture.deps,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.rollback.restored, true);
+    const state = engine.loadState(fixture.tmp.paths);
+    assert.equal(state.lastBlock, "10.0.0.3/32");
+    assert.equal(state.lastIp, "10.0.0.3");
+    assert.equal(state.lastResult, "failed");
+  } finally {
+    fixture.tmp.cleanup();
+  }
+});
+
 test("rotateUntilNewBlock: exhausted attempts restore the rollback snapshot", () => {
   const fixture = rotateFixture(
     ["10.0.0.1/32", "10.0.0.1/32", "10.0.0.1/32", "10.0.0.1/32"],
