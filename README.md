@@ -1,6 +1,6 @@
 # OpenCode-Unlimited
 
-Maintained fork of [Tazmyan/OpenCode-Unlimited](https://github.com/Tazmyan/OpenCode-Unlimited), with the WARP rotation engine and a one-command setup for each platform.
+OpenCode-Unlimited, with a WARP rotation engine and a one-command setup for each platform.
 
 Fixes OpenCode's daily free-message limit from the command line: shows the real meter, watches the log for the exact moment a limit lands, clears the stale limit banner, rotates a local device id, and moves you onto a fresh network exit when you ask it to. Works natively on macOS, Linux, and Windows 10/11.
 
