@@ -487,6 +487,33 @@ test("rotateUntilNewBlock: no baseline and dead tunnel fails honestly", () => {
   }
 });
 
+test("rotateUntilNewBlock: clears a stale candidate account before registering", () => {
+  const fixture = rotateFixture(["10.0.0.1/32", "10.0.0.2/32"], {
+    baseline: "10.0.0.1/32",
+  });
+  const accountFile = path.join(fixture.tmp.paths.candidateDir, "wgcf-account.toml");
+  fs.mkdirSync(fixture.tmp.paths.candidateDir, { recursive: true });
+  fs.writeFileSync(accountFile, "stale\n");
+  const seen = [];
+  const inner = fixture.deps.register;
+  fixture.deps.register = (options) => {
+    seen.push(fs.existsSync(options.accountFile));
+    return inner(options);
+  };
+  try {
+    const result = engine.rotateUntilNewBlock({
+      paths: fixture.tmp.paths,
+      attempts: 2,
+      deps: fixture.deps,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.result, "changed");
+    assert.deepEqual(seen, [false]);
+  } finally {
+    fixture.tmp.cleanup();
+  }
+});
+
 test("rotateUntilNewBlock: exhausted attempts restore the rollback snapshot", () => {
   const fixture = rotateFixture(
     ["10.0.0.1/32", "10.0.0.1/32", "10.0.0.1/32", "10.0.0.1/32"],
