@@ -7,6 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const engine = require("../lib/warp-engine");
+const watcher = require("../lib/watcher");
 
 let passed = 0;
 let failed = 0;
@@ -1155,6 +1156,14 @@ test("migrate: dry-run is pure and leaves no backup behind", () => {
   } finally {
     tmp.cleanup();
   }
+});
+
+test("watcher: parseRotation reads the last JSON line", () => {
+  assert.deepEqual(watcher.parseRotation('noise\n{"ok":true,"attempts":2}\n'), {
+    ok: true,
+    attempts: 2,
+  });
+  assert.equal(watcher.parseRotation("no json"), null);
 });
 
 if (failed > 0) {
