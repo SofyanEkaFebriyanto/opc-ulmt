@@ -2974,7 +2974,7 @@ node scripts/test-warp.js
 node --check bin/opencode-unlimited
 ```
 
-Expected: `41 passed`; syntax CLI valid.
+Expected: `47 passed`; syntax CLI valid.
 
 - [ ] **Step 7: Commit**
 
