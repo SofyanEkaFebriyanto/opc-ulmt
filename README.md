@@ -208,9 +208,48 @@ OpenCode reloads its config on save, so the plugin appears without a restart. `p
 | `opencode-unlimited plugin` | Is the shield loaded, and where it lives |
 | `opencode-unlimited plugin install\|off` | List or unlist it in the OpenCode config |
 | `opencode-unlimited proxy next` | Jump to the next pooled proxy now |
-| `opencode-unlimited warp on\|off\|rotate` | Optional Cloudflare WARP path |
+| `opencode-unlimited warp on` | Start the WARP tunnel and route OpenCode through it |
+| `opencode-unlimited warp off` | Stop the tunnel and go back to direct egress |
+| `opencode-unlimited warp rotate` | Move to a different quota block or fail honestly |
+| `opencode-unlimited warp ensure` | Idempotent boot path: tunnel, bridge, service env |
+| `opencode-unlimited warp status` | Backend, binaries, tunnel PID, block, last result |
+| `opencode-unlimited warp doctor` | Binaries, port, stale PID, legacy service, permissions |
+| `opencode-unlimited warp migrate` | Migrate from `~/.9router-warp` (Linux) |
+| `opencode-unlimited warp backend wgcf\|cli\|auto` | Pick the rotation backend |
 | `opencode-unlimited run <args...>` | Run OpenCode, record a free-limit hit |
 | `opencode-unlimited uninstall` | Remove slash commands, plugin and local state |
+
+### WARP engine (wgcf + wireproxy)
+
+The `wgcf` backend registers a fresh WARP account for every attempt and swaps a local `wireproxy` tunnel on port `51888`. Success means the quota block changed (`/32` IPv4, `/64` IPv6), not just the IP string.
+
+Requirements:
+
+- Linux, with `wgcf` and `wireproxy` in `PATH`, `~/.local/share/opencode-unlimited/warp/bin`, or `~/.9router-warp/bin`.
+- `sudo` for `warp migrate` only, to disable the old `warp-rotator` service.
+
+```bash
+opencode-unlimited warp migrate --dry-run
+opencode-unlimited warp migrate
+opencode-unlimited warp rotate --attempts 8
+opencode-unlimited warp status
+```
+
+Limitations:
+
+- Windows and macOS use `warp-cli`, which cannot guarantee a new block. The command tries once and exits 1 when the block is unchanged.
+- The success check compares the default trace family. IPv4 and IPv6 are both recorded, but only the returned family decides the result.
+- A rotation takes the route down while the candidate tunnel is tested. If every attempt fails, the previous account and tunnel are restored.
+
+Rollback:
+
+```bash
+opencode-unlimited warp off
+sudo systemctl enable --now warp-rotator
+opencode-unlimited proxy set socks5://127.0.0.1:51001
+```
+
+Then remove the `warp ensure` cron line if it exists.
 
 Inside the chat, the same actions as slash commands:
 

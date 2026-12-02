@@ -39,6 +39,23 @@ else
   info "node not found: proxy bridge and -Db rotation stay unavailable"
 fi
 
+# Optional: reuse wgcf and wireproxy from an existing 9router setup.
+WARP_BIN_SRC="$USER_HOME/.9router-warp/bin"
+WARP_BIN_DST="${XDG_DATA_HOME:-$USER_HOME/.local/share}/opencode-unlimited/warp/bin"
+if [ -d "$WARP_BIN_SRC" ]; then
+  mkdir -p "$WARP_BIN_DST"
+  chmod 700 "$WARP_BIN_DST"
+  for name in wgcf wireproxy; do
+    if [ -f "$WARP_BIN_SRC/$name" ]; then
+      cp -f "$WARP_BIN_SRC/$name" "$WARP_BIN_DST/$name"
+      chmod 700 "$WARP_BIN_DST/$name"
+      ok "warp binary copied: $name"
+    fi
+  done
+else
+  info "no ~/.9router-warp/bin, the warp engine will search PATH"
+fi
+
 # Deploy plugin
 mkdir -p "$PLUGIN_FOLDER"
 cp -f "$PLUGIN_SRC" "$PLUGIN_DST"

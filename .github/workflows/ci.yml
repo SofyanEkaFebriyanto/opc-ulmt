@@ -74,6 +74,9 @@ jobs:
           bash -n install.sh
           bash -n scripts/release.sh
 
+      - name: warp engine tests
+        run: node scripts/test-warp.js
+
       - name: cli responds
         run: |
           chmod +x bin/opencode-unlimited install.sh
